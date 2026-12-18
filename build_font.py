@@ -1,19 +1,29 @@
 #!/usr/bin/env python3
-"""Build a font from filled-out flow-template scans.
+r"""Build an authentic handwriting font (or full 6-style family) from flow-template scans.
 
 Usage:
-    python3 build_font.py --scans scans/*.png --layout template_v3_layout.json \
+    # Standard single-style font (3 authentic variants per letter):
+    python3 build_font.py --scans scans/*.png --layout template_flow_layout.json \
         --family "My Hand" --out out/
 
-Scans: one image per page, in page order (or named so they sort in page order).
-Requires: numpy, opencv-python, scipy, scikit-image, fonttools, Pillow.
+    # Full 6-style organic family (Light/Regular/Bold + Italics, 7 variants per char):
+    python3 build_font.py --scans scans/*.png --layout template_flow_layout.json \
+        --family "My Hand Organic" --family-set --organic --out out/
+
+    # Optional CLI tuning (zero hardcoding):
+    #   --synthesize-missing   Synthesize [ ] { } < > \ | _ for scans from the v1 template
+    #   --drop "Ê:2,ß:2"       Drop specific scan outlier variants before building
+    #   --prefer "R:2,3,1"     Reorder authentic variants (first becomes default Slot 0)
+
+Requires: numpy, opencv-python-headless, scipy, scikit-image, fonttools, Pillow.
 """
-import argparse, glob, json, os, sys
+import argparse, hashlib, json, math, os, sys
 import numpy as np, cv2
 from scipy import ndimage
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from skimage.morphology import skeletonize
 from fontTools.fontBuilder import FontBuilder
+from fontTools.ttLib import newTable
 from fontTools.pens.recordingPen import RecordingPen
 from fontTools.pens.ttGlyphPen import TTGlyphPen
 from fontTools.pens.cu2quPen import Cu2QuPen
@@ -22,7 +32,7 @@ from fontTools.feaLib.builder import addOpenTypeFeaturesFromString
 
 # ============================================================ config
 SCALE = 4.0            # registered px per PDF point (~288 dpi)
-THR = 100              # ink threshold on the registered greyscale
+THR = 112              # ink threshold on the registered greyscale
 UPM, CAP_UNITS = 1000, 700
 SB0 = 40
 UP, SMOOTH, RESAMPLE, CORNER = 4, 9, 7.0, 78
@@ -30,9 +40,11 @@ TARGET_SB, MIN_SB, TARGET_GAP = 95, 30, 105
 MAX_KERN, MIN_KERN, DEPTH = -165, 40, 150
 CAP_RATIO, DIG_RATIO = 1.45, 1.38          # vs x-height
 NORM_CLIP = (0.7, 1.4)
+ITALIC_DEG = 11.5
+ORGANIC_VARIANTS = 7   # prime -> breaks periodic 2/3-cycle loops in calt
 
-DESCENDERS = set('gjpqyß,;()[]{}/\\@$§„‚çµ')
-NOSNAP = set('"\'“‘·-–=+*°^~¿¡')
+DESCENDERS = set('gjpqyß,;()[]{}/\\@$§„‚çµ|_')
+NOSNAP = set('"\'“‘·•-–=+*°^~¿¡:<>[]{}|_\\')
 XSET = set('aceimnorsuvwxzæøœ')
 ASET = set('bdfhkltß')
 DSET = set('gjpqy')
@@ -45,10 +57,14 @@ MULTI = set('«»"„“=:;!?%&@…*#¿¡')
 NAMES = {'.': 'period', ',': 'comma', ';': 'semicolon', ':': 'colon', '!': 'exclam',
          '?': 'question', '-': 'hyphen', '–': 'endash', "'": 'quotesingle',
          '"': 'quotedbl', '(': 'parenleft', ')': 'parenright', '/': 'slash',
+         '\\': 'backslash', '[': 'bracketleft', ']': 'bracketright',
+         '{': 'braceleft', '}': 'braceright', '<': 'less', '>': 'greater',
+         '_': 'underscore', '|': 'bar', '~': 'asciitilde', '^': 'asciicircum',
+         '°': 'degree', '§': 'section',
          '&': 'ampersand', '@': 'at', '€': 'Euro', '$': 'dollar', '£': 'sterling',
          '%': 'percent', '*': 'asterisk', '+': 'plus', '=': 'equal', '#': 'numbersign',
          '„': 'quotedblbase', '“': 'quotedblleft', '‚': 'quotesinglbase', '‘': 'quoteleft',
-         '«': 'guillemotleft', '»': 'guillemotright', '·': 'periodcentered',
+         '«': 'guillemotleft', '»': 'guillemotright', '·': 'periodcentered', '•': 'bullet',
          '¿': 'questiondown', '¡': 'exclamdown',
          'Ä': 'Adieresis', 'Ö': 'Odieresis', 'Ü': 'Udieresis', 'Å': 'Aring', 'Æ': 'AE', 'Ø': 'Oslash',
          'À': 'Agrave', 'Â': 'Acircumflex', 'Ç': 'Ccedilla', 'É': 'Eacute', 'È': 'Egrave',
@@ -62,12 +78,30 @@ NAMES = {'.': 'period', ',': 'comma', ';': 'semicolon', ':': 'colon', '!': 'excl
          'ÿ': 'ydieresis', 'á': 'aacute', 'í': 'iacute', 'ó': 'oacute', 'ú': 'uacute', 'ñ': 'ntilde'}
 DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 
+PUNCT_LEFT_AIR = {
+    'exclam', 'question', 'colon', 'semicolon', 'comma', 'period',
+    'parenright', 'bracketright', 'braceright', 'guillemotright',
+}
+PUNCT_RIGHT_AIR = {
+    'parenleft', 'bracketleft', 'braceleft', 'guillemotleft',
+    'exclamdown', 'questiondown',
+}
+PUNCT_KERN_GUARD = PUNCT_LEFT_AIR | PUNCT_RIGHT_AIR | {
+    'quotedbl', 'quotedblbase', 'quotedblleft', 'quotesingle',
+    'quotesinglbase', 'quoteleft', 'slash', 'backslash', 'bar',
+}
+OVERHANG_CAPS = {'F', 'P', 'T', 'V', 'W', 'Y'}
+
 
 def gname(ch):
     if ch in NAMES: return NAMES[ch]
     if ch.isdigit(): return DIG[int(ch)]
     if ch.isascii() and ch.isalpha(): return ch
     return f'uni{ord(ch):04X}'
+
+
+def _base_gname(n):
+    return n.split('.', 1)[0]
 
 
 # ============================================================ registration
@@ -77,7 +111,7 @@ def register(path, L):
     FID = {'tl': (M - F - 2 * MMpt + F / 2, M + F / 2), 'tr': (W - M + 2 * MMpt + F / 2, M + F / 2),
            'bl': (M - F - 2 * MMpt + F / 2, H - M - F / 2), 'br': (W - M + 2 * MMpt + F / 2, H - M - F / 2)}
     img = np.array(Image.open(path).convert('L'))
-    if img.shape[0] > img.shape[1] and W > H:        # portrait scan of a landscape sheet
+    if img.shape[0] > img.shape[1] and W > H:
         img = np.rot90(img, -1)
     h, w = img.shape
     side = F / 72 * (w / (W / 72))
@@ -105,7 +139,7 @@ def register(path, L):
 def strip(page_img, ln, L):
     H = L['page_h_pt']
     x0, x1 = int(ln['x_pt'] * SCALE), int((ln['x_pt'] + ln['w_pt']) * SCALE)
-    yt = int((H - ln['y_pt'] - ln['h_pt']) * SCALE) + int(3.5 * SCALE)   # skip the grey caption row? no: caption sits above cap line, handled by threshold
+    yt = int((H - ln['y_pt'] - ln['h_pt']) * SCALE) + int(3.5 * SCALE)
     yb = int((H - ln['y_pt']) * SCALE)
     sub = page_img[yt:yb, x0:x1]
     ybase = (H - ln['ybase_pt']) * SCALE - yt
@@ -114,24 +148,34 @@ def strip(page_img, ln, L):
 
 
 def ink_mask(sub, guides):
-    b = sub < THR
-    linemask = np.zeros_like(b)
+    """Strip only full-width printed template guide lines while preserving
+    thin horizontal pen strokes and small dots (i/j/umlauts)."""
+    b = (sub < THR)
+    row_dark = (sub < 185).mean(axis=1)
+    b_clean = b.copy()
     for y in guides:
-        y = int(round(y))
-        if not (10 < y < b.shape[0] - 10): continue
-        band = slice(max(0, y - 11), y + 12)
-        seg = b[band, :].astype(np.uint8)
-        thick = cv2.morphologyEx(seg, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (1, 12)))
-        thin = seg & ~thick
-        line = cv2.morphologyEx(thin, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_RECT, (15, 1)))
-        line = cv2.dilate(line, np.ones((3, 3), np.uint8)) & ~thick
-        linemask[band, :] |= line.astype(bool)
-    b &= ~linemask
-    m = cv2.morphologyEx(b.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_RECT, (3, 15)))
-    return (m & (sub < THR)).astype(bool)
+        yi = int(round(y))
+        lo = max(0, yi - 10)
+        hi = min(b.shape[0], yi + 11)
+        line_rows = [r for r in range(lo, hi) if row_dark[r] > 0.35]
+        if not line_rows:
+            continue
+        r0, r1 = max(0, min(line_rows) - 1), min(b.shape[0], max(line_rows) + 2)
+        above = b[max(0, r0 - 3):r0, :].any(axis=0) if r0 > 0 else np.zeros(b.shape[1], bool)
+        below = b[r1:min(b.shape[0], r1 + 3), :].any(axis=0) if r1 < b.shape[0] else np.zeros(b.shape[1], bool)
+        real_ink_on_line = (sub[r0:r1, :] < 96)
+        bridge_cols = above & below
+        b_clean[r0:r1, :] = real_ink_on_line | (b[r0:r1, :] & bridge_cols[None, :])
+        near_ink = ndimage.binary_dilation(above | below, iterations=1)
+        b_clean[r0:r1, ~near_ink] &= (sub[r0:r1, ~near_ink] < 85)
+    if b_clean[:18, :].any():
+        conn = b_clean[18:24, :].any(axis=0)
+        keep_top = ndimage.binary_dilation(conn, iterations=4)
+        b_clean[:18, ~keep_top] = False
+    return b_clean.astype(bool)
 
 
-def components(mask, minarea=40):
+def components(mask, minarea=10):
     lab, n = ndimage.label(mask, structure=np.ones((3, 3)))
     out = []
     for i, sl in enumerate(ndimage.find_objects(lab)):
@@ -151,36 +195,96 @@ def is_scribble(k, lab):
     return int(cv2.erode(m, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))).sum()) > 150
 
 
-def group_marks(comps, xh_px):
-    """attach dots, accents, cedillas to the base letter they sit over/under"""
+def group_marks(comps, xh_px, text=''):
+    """Attach dots, umlauts, accents, and cedillas to their base letter while
+    preserving the base letter's true body_y0 (base_y0) for height normalization."""
     comps = sorted(comps, key=lambda k: -k['area'])
+    is_punct_line = all(not c.isalpha() for c in text if not c.isspace())
     bases, marks = [], []
     for k in comps:
-        (marks if (k['area'] < 0.5 * xh_px * xh_px * 0.35 and k['h'] < 0.6 * xh_px) else bases).append(k)
-    groups = [dict(parts=[b], x0=b['x0'], x1=b['x1'], y0=b['y0'], y1=b['y1']) for b in bases]
+        is_small_mark = (
+            k['h'] < 0.48 * xh_px
+            and k['w'] < 1.60 * xh_px
+            and k['area'] < 0.35 * xh_px * xh_px
+        )
+        if is_punct_line:
+            bases.append(k)
+        elif is_small_mark:
+            marks.append(k)
+        else:
+            bases.append(k)
+
+    bases.sort(key=lambda b: b['x0'])
+    groups = [dict(parts=[b], x0=b['x0'], x1=b['x1'], y0=b['y0'], y1=b['y1'],
+                   base_x0=b['x0'], base_x1=b['x1'], base_y0=b['y0'], base_y1=b['y1']) for b in bases]
+
+    if is_punct_line:
+        merged, used = [], [False] * len(groups)
+        for i, g in enumerate(groups):
+            if used[i]: continue
+            used[i] = True
+            cur = dict(parts=list(g['parts']), x0=g['x0'], x1=g['x1'], y0=g['y0'], y1=g['y1'],
+                       base_x0=g['base_x0'], base_x1=g['base_x1'], base_y0=g['base_y0'], base_y1=g['base_y1'])
+            changed = True
+            while changed:
+                changed = False
+                cx = (cur['x0'] + cur['x1']) / 2
+                for j, o in enumerate(groups):
+                    if used[j]: continue
+                    ox = (o['x0'] + o['x1']) / 2
+                    x_overlap = min(cur['x1'], o['x1']) - max(cur['x0'], o['x0'])
+                    x_gap = max(cur['x0'] - o['x1'], o['x0'] - cur['x1'])
+                    y_gap = max(cur['y0'] - o['y1'], o['y0'] - cur['y1'])
+                    y_overlap = min(cur['y1'], o['y1']) - max(cur['y0'], o['y0'])
+                    both_small = (cur['x1'] - cur['x0'] < 0.7 * xh_px and o['x1'] - o['x0'] < 0.7 * xh_px
+                                  and cur['y1'] - cur['y0'] < 0.85 * xh_px and o['y1'] - o['y0'] < 0.85 * xh_px)
+                    is_vert_stack = (x_overlap >= -10 or abs(cx - ox) <= 14) and -4 < y_gap < 1.6 * xh_px
+                    is_twin_quote = both_small and 0 <= x_gap <= 14 and y_overlap > 2
+                    if is_vert_stack or is_twin_quote:
+                        used[j] = True
+                        cur['parts'].extend(o['parts'])
+                        cur['x0'] = min(cur['x0'], o['x0']); cur['x1'] = max(cur['x1'], o['x1'])
+                        cur['y0'] = min(cur['y0'], o['y0']); cur['y1'] = max(cur['y1'], o['y1'])
+                        cur['base_x0'] = cur['x0']; cur['base_x1'] = cur['x1']
+                        cur['base_y0'] = cur['y0']; cur['base_y1'] = cur['y1']
+                        changed = True
+            merged.append(cur)
+        merged.sort(key=lambda g: g['x0'])
+        return merged
+
+    xtol = max(16.0, 0.35 * xh_px)
     for m in marks:
         cx = (m['x0'] + m['x1']) / 2
-        cand = [g for g in groups if g['x0'] - 8 <= cx <= g['x1'] + 8]
+        cand = []
+        for g in groups:
+            if g['base_x0'] - xtol <= cx <= g['base_x1'] + xtol:
+                above = m['y1'] <= g['base_y0'] + 0.35 * xh_px and (g['base_y0'] - m['y1']) < 1.3 * xh_px
+                below = m['y0'] >= g['base_y1'] - 0.25 * xh_px and (m['y0'] - g['base_y1']) < 0.8 * xh_px
+                if above or below:
+                    dx = 0.0 if g['base_x0'] <= cx <= g['base_x1'] else min(abs(cx - g['base_x0']), abs(cx - g['base_x1']))
+                    dy = max(0.0, g['base_y0'] - m['y1']) if above else max(0.0, m['y0'] - g['base_y1'])
+                    g_cx = (g['base_x0'] + g['base_x1']) / 2
+                    score = dx * 2.5 + abs(cx - g_cx) * 0.4 + dy * 0.6
+                    cand.append((score, g))
         if not cand:
-            groups.append(dict(parts=[m], x0=m['x0'], x1=m['x1'], y0=m['y0'], y1=m['y1'])); continue
-        g = min(cand, key=lambda g: min(abs(m['y1'] - g['y0']), abs(m['y0'] - g['y1'])))
+            groups.append(dict(parts=[m], x0=m['x0'], x1=m['x1'], y0=m['y0'], y1=m['y1'],
+                               base_x0=m['x0'], base_x1=m['x1'], base_y0=m['y0'], base_y1=m['y1']))
+            continue
+        _, g = min(cand, key=lambda pair: pair[0])
         g['parts'].append(m)
         g['x0'] = min(g['x0'], m['x0']); g['x1'] = max(g['x1'], m['x1'])
         g['y0'] = min(g['y0'], m['y0']); g['y1'] = max(g['y1'], m['y1'])
-    groups.sort(key=lambda g: g['x0'])
+    groups.sort(key=lambda g: g['base_x0'])
     return groups
 
 
 def split_group(g, lab, mask, n):
-    """split one merged group into n pieces at the shallowest column-profile valleys"""
     x0, x1 = g['x0'], g['x1']
     prof = mask[g['y0']:g['y1'], x0:x1].sum(0).astype(float)
     if n <= 1 or x1 - x0 < 8 * n: return [g]
-    # candidate cuts: local minima of a smoothed profile, away from the edges
     sm = np.convolve(prof, np.ones(5) / 5, 'same')
     cand = [i for i in range(4, len(sm) - 4) if sm[i] <= sm[i - 1] and sm[i] <= sm[i + 1]]
     if len(cand) < n - 1: return [g]
-    # choose n-1 cuts closest to equal spacing, preferring low profile values
     want = [(x1 - x0) * (i + 1) / n for i in range(n - 1)]
     cuts = []
     for wpos in want:
@@ -194,20 +298,19 @@ def split_group(g, lab, mask, n):
         ys = np.where(sub.any(1))[0]
         if len(ys) == 0: continue
         out.append(dict(parts=None, x0=x0 + a, x1=x0 + b, y0=g['y0'] + ys.min(), y1=g['y0'] + ys.max() + 1,
+                        base_x0=x0 + a, base_x1=x0 + b, base_y0=g['y0'] + ys.min(), base_y1=g['y0'] + ys.max() + 1,
                         cut=True))
     return out or [g]
 
 
 EXP_W = {}
-for c in "iljI1!.,;:'|‚‘¡": EXP_W[c] = 0.45
-for c in "ftrsJ()[]{}/\\": EXP_W[c] = 0.75
-for c in "mwMWÆŒ%@„“«»&": EXP_W[c] = 1.45
+for c in "iljI1!.,;:'|‚‘¡°·•": EXP_W[c] = 0.45
+for c in "ftrsJ()[]{}/\\<>~^§": EXP_W[c] = 0.75
+for c in "mwMWÆŒ%@„“«»&_": EXP_W[c] = 1.45
 for c in "ABCDEFGHKLNOPQRSTUVXYZÄÖÜÅØÀÂÇÉÈÊËÎÏÔÙÛŸÁÍÓÚÑ": EXP_W[c] = 1.15
 
 
 def align_runs(cl, word, xh_px, ybase=None):
-    """assign consecutive stroke groups to the characters of `word` by dynamic
-    programming, so multi-stroke letters (H, K, T, F ...) are reassembled"""
     n, m = len(cl), len(word)
     exp = np.array([EXP_W.get(ch, 1.0) for ch in word])
     total = cl[-1]['x1'] - cl[0]['x0']
@@ -227,12 +330,13 @@ def align_runs(cl, word, xh_px, ybase=None):
         e = exp[j - 1] * unit
         for i in range(j, n + 1):
             best, bk = INF, 0
-            for k in range(j - 1, i):            # comps k..i-1 form char j-1
+            for k in range(j - 1, i):
                 if dp[k][j - 1] >= INF: continue
                 run = cl[k:i]
                 w = run[-1]['x1'] - run[0]['x0']
                 gaps = [run[t + 1]['x0'] - run[t]['x1'] for t in range(len(run) - 1)]
-                cost = abs(w - e) / e + ((max(gaps) / (0.5 * xh_px)) ** 2 if gaps else 0.0)
+                gap_pen = (max(gaps) / (0.45 * xh_px)) ** 2 if gaps and max(gaps) > 0 else 0.0
+                cost = abs(w - e) / e + gap_pen
                 if ybase is not None:
                     ch = word[j - 1]
                     top = ybase - min(r['y0'] for r in run); desc = max(r['y1'] for r in run) - ybase
@@ -248,7 +352,12 @@ def align_runs(cl, word, xh_px, ybase=None):
         parts = []
         for r in run: parts += (r.get('parts') or [])
         out.append(dict(parts=parts or None, x0=run[0]['x0'], x1=run[-1]['x1'],
-                        y0=min(r['y0'] for r in run), y1=max(r['y1'] for r in run), cut=any(r.get('cut') for r in run)))
+                        y0=min(r['y0'] for r in run), y1=max(r['y1'] for r in run),
+                        base_x0=min(r.get('base_x0', r['x0']) for r in run),
+                        base_x1=max(r.get('base_x1', r['x1']) for r in run),
+                        base_y0=min(r.get('base_y0', r['y0']) for r in run),
+                        base_y1=max(r.get('base_y1', r['y1']) for r in run),
+                        cut=any(r.get('cut') for r in run)))
         i = k
     return out[::-1]
 
@@ -258,13 +367,11 @@ def words_of(text):
 
 
 def segment_line(sub, ybase, guides, text, xh_px):
-    """returns list of (char, glyphdict) for the expected text of this line"""
     mask = ink_mask(sub, guides)
-    lab, comps = components(mask)
+    lab, comps = components(mask, minarea=10)
     comps = [k for k in comps if not is_scribble(k, lab)]
-    groups = group_marks(comps, xh_px)
+    groups = group_marks(comps, xh_px, text=text)
     if not groups: return []
-    # cluster groups into words by gap
     gaps = [groups[i + 1]['x0'] - groups[i]['x1'] for i in range(len(groups) - 1)]
     words = words_of(text)
     if len(words) > 1 and gaps:
@@ -284,12 +391,12 @@ def segment_line(sub, ybase, guides, text, xh_px):
     result = []
     for word, cl in zip(words, clusters):
         need = len(word)
-        while len(cl) < need:                    # touching letters: split the widest
+        while len(cl) < need:
             i = max(range(len(cl)), key=lambda i: cl[i]['x1'] - cl[i]['x0'])
             pieces = split_group(cl[i], lab, mask, 2)
             if len(pieces) < 2: break
             cl[i:i + 1] = pieces
-        if len(cl) > need:                       # multi-stroke letters: DP alignment
+        if len(cl) > need:
             cl = align_runs(cl, word, xh_px, ybase)
         if len(cl) != need:
             print(f'  ! could not align "{word}" ({len(cl)} strokes for {need} chars) — skipped')
@@ -302,12 +409,175 @@ def segment_line(sub, ybase, guides, text, xh_px):
                 gm = np.zeros_like(mask); gm[g['y0']:g['y1'], g['x0']:g['x1']] = mask[g['y0']:g['y1'], g['x0']:g['x1']]
             ys, xs = np.where(gm)
             if len(xs) == 0: continue
-            result.append((ch, dict(mask=gm, bbox=(xs.min(), ys.min(), xs.max() + 1, ys.max() + 1), ybase=ybase,
-                                    main_bbox=(g['x0'], g['y0'], g['x1'], g['y1']))))
+            result.append((ch, dict(
+                mask=gm,
+                bbox=(xs.min(), ys.min(), xs.max() + 1, ys.max() + 1),
+                ybase=ybase,
+                main_bbox=(g.get('base_x0', g['x0']), g.get('base_y0', g['y0']),
+                           g.get('base_x1', g['x1']), g.get('base_y1', g['y1']))
+            )))
     return result
 
 
-# ============================================================ glyph prep
+# ============================================================ optional synthesis for v1 scans
+def _draw_organic_stroke(canvas, pts, sw, rng):
+    pts = np.array(pts, dtype=float)
+    dense = []
+    for i in range(len(pts) - 1):
+        p0, p1 = pts[i], pts[i + 1]
+        steps = max(4, int(float(np.linalg.norm(p1 - p0)) * 1.5))
+        for t in np.linspace(0.0, 1.0, steps, endpoint=(i == len(pts) - 2)):
+            dense.append((1.0 - t) * p0 + t * p1)
+    dense = np.array(dense, dtype=float)
+    n = len(dense); t_arr = np.linspace(0, 1, n)
+    dense[:, 0] += np.sin(t_arr * np.pi * rng.uniform(1.5, 3.0) + rng.uniform(0, 6.28)) * rng.uniform(0.4, 0.9)
+    dense[:, 1] += np.cos(t_arr * np.pi * rng.uniform(1.5, 3.0) + rng.uniform(0, 6.28)) * rng.uniform(0.3, 0.7)
+    base_r = max(2.2, sw / 2.0)
+    for idx, (x, y) in enumerate(dense):
+        u = idx / max(1, n - 1)
+        rad = max(2, int(round(base_r * (0.92 + 0.12 * np.sin(u * np.pi) + rng.uniform(-0.04, 0.04)))))
+        cv2.circle(canvas, (int(round(x)), int(round(y))), rad, 255, -1)
+
+
+def _bezier(p0, p1, p2, p3, n=28):
+    t = np.linspace(0, 1, n)[:, None]; u = 1 - t
+    return u**3 * np.array(p0) + 3 * u**2 * t * np.array(p1) + 3 * u * t**2 * np.array(p2) + t**3 * np.array(p3)
+
+
+def _glyph_from_mask(mask_bool, ybase):
+    ys, xs = np.where(mask_bool)
+    bbox = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    return dict(mask=mask_bool, bbox=bbox, ybase=float(ybase), main_bbox=bbox)
+
+
+def synthesize_missing_glyphs(glyphs, xh, cap, med_sw):
+    """Fill in [ ] { } < > \\ | _ matching the writer's median stroke width if absent from scan."""
+    paren_tops = [g['ybase'] - g['bbox'][1] for (c, v), g in glyphs.items() if c in '()']
+    paren_bots = [g['bbox'][3] - g['ybase'] for (c, v), g in glyphs.items() if c in '()']
+    top_h = float(np.median(paren_tops)) if paren_tops else cap * 1.05
+    bot_d = float(np.median(paren_bots)) if paren_bots else xh * 0.35
+    total_h = top_h + bot_d
+    H, W = int(round(total_h + 90)), int(round(max(cap * 1.4, 140)))
+    ybase = 45 + top_h; y_top = ybase - top_h; y_bot = ybase + bot_d; y_mid = (y_top + y_bot) / 2.0
+
+    for v in (1, 2):
+        if ('/', v) in glyphs and ('\\', v) not in glyphs:
+            src = glyphs[('/', v)]; x0, y0, x1, y1 = src['bbox']
+            crop = np.fliplr(src['mask'][y0:y1, x0:x1])
+            m = np.zeros((crop.shape[0] + 20, crop.shape[1] + 20), dtype=bool)
+            m[10:10 + crop.shape[0], 10:10 + crop.shape[1]] = crop
+            glyphs[('\\', v)] = _glyph_from_mask(m, src['ybase'] - y0 + 10)
+
+    for v in (1, 2):
+        if ('–', v) in glyphs and ('_', v) not in glyphs:
+            src = glyphs[('–', v)]; x0, y0, x1, y1 = src['bbox']
+            crop = src['mask'][y0:y1, x0:x1]
+            m = np.zeros((crop.shape[0] + 60, crop.shape[1] + 20), dtype=bool)
+            m[30:30 + crop.shape[0], 10:10 + crop.shape[1]] = crop
+            glyphs[('_', v)] = _glyph_from_mask(m, 24)
+
+    for src_ch, dst_ch in (('«', '<'), ('»', '>')):
+        for v in (1, 2):
+            if (dst_ch, v) in glyphs: continue
+            if (src_ch, v) in glyphs:
+                src = glyphs[(src_ch, v)]; x0, y0, x1, y1 = src['bbox']
+                crop = src['mask'][y0:y1, x0:x1]
+                lab, _ = ndimage.label(crop, structure=np.ones((3, 3)))
+                comps = [(int((lab[sl] == idx + 1).sum()), sl, idx + 1)
+                         for idx, sl in enumerate(ndimage.find_objects(lab)) if (lab[sl] == idx + 1).sum() > 25]
+                if len(comps) >= 2:
+                    comps.sort(key=lambda t: t[1][1].start)
+                    _, sl, cid = comps[0 if v == 1 else -1]
+                    single = (lab == cid)[sl]; sh, sw_ = single.shape
+                    resized = cv2.resize(single.astype(np.uint8) * 255,
+                                         (max(4, int(round(sw_ * 1.25))), max(4, int(round(sh * 1.25)))),
+                                         interpolation=cv2.INTER_CUBIC) > 127
+                    rh, rw = resized.shape
+                    m = np.zeros((rh + 60, rw + 30), dtype=bool)
+                    m[30:30 + rh, 15:15 + rw] = resized
+                    glyphs[(dst_ch, v)] = _glyph_from_mask(m, 30 + rh / 2.0 + cap * 0.44)
+                    continue
+            rng = np.random.default_rng(100 + ord(dst_ch) * 10 + v)
+            c = np.zeros((H, W), dtype=np.uint8)
+            cx = W / 2.0; hw = cap * 0.24; hh = cap * 0.28; ym = ybase - cap * 0.44
+            pts = ([(cx + hw, ym - hh), (cx - hw, ym), (cx + hw, ym + hh)] if dst_ch == '<'
+                   else [(cx - hw, ym - hh), (cx + hw, ym), (cx - hw, ym + hh)])
+            _draw_organic_stroke(c, pts, med_sw, rng)
+            glyphs[(dst_ch, v)] = _glyph_from_mask(c > 0, ybase)
+
+    for ch, sign in (('[', 1.0), (']', -1.0)):
+        for v in (1, 2):
+            if (ch, v) in glyphs: continue
+            rng = np.random.default_rng(200 + ord(ch) * 10 + v)
+            c = np.zeros((H, W), dtype=np.uint8)
+            bw = cap * rng.uniform(0.30, 0.35); lean = rng.uniform(-2.2, 2.2)
+            sx = W / 2.0 - sign * bw * 0.45
+            top_x = sx + sign * bw * rng.uniform(0.95, 1.08); bot_x = sx + sign * bw * rng.uniform(0.92, 1.05)
+            top_y = y_top + rng.uniform(-2.0, 2.0); bot_y = y_bot + rng.uniform(-2.0, 2.0)
+            p_tc = (sx + lean, top_y); p_bc = (sx - lean * 0.5, bot_y)
+            pts_top = _bezier((top_x, top_y + rng.uniform(-1.5, 2.0)), (sx + sign * bw * 0.4, top_y), (sx + lean + sign * 2, top_y), p_tc, 12)
+            pts_sp = _bezier(p_tc, (sx + lean * 0.6, y_top + total_h * 0.33), (sx - lean * 0.2, y_top + total_h * 0.66), p_bc, 28)
+            pts_bot = _bezier(p_bc, (sx - lean * 0.3 + sign * 2, bot_y), (sx + sign * bw * 0.4, bot_y), (bot_x, bot_y + rng.uniform(-2.0, 1.5)), 12)
+            _draw_organic_stroke(c, np.vstack([pts_top, pts_sp[1:], pts_bot[1:]]), med_sw, rng)
+            glyphs[(ch, v)] = _glyph_from_mask(c > 0, ybase)
+
+    for ch, sign in (('{', 1.0), ('}', -1.0)):
+        for v in (1, 2):
+            if (ch, v) in glyphs: continue
+            rng = np.random.default_rng(300 + ord(ch) * 10 + v)
+            c = np.zeros((H, W), dtype=np.uint8)
+            bw = cap * rng.uniform(0.36, 0.42); cx = W / 2.0
+            x_end = cx + sign * bw * 0.52; x_stem = cx + sign * bw * 0.02; x_cusp = cx - sign * bw * 0.52
+            top_y = y_top + rng.uniform(-2.0, 2.0); bot_y = y_bot + rng.uniform(-2.0, 2.0); mid_y = y_mid + rng.uniform(-2.5, 2.5)
+            u1 = _bezier((x_end, top_y), (x_stem - sign * bw * 0.15, top_y - 1.5), (x_stem, top_y + total_h * 0.12), (x_stem, top_y + total_h * 0.27), 18)
+            u2 = _bezier((x_stem, top_y + total_h * 0.27), (x_stem, mid_y - total_h * 0.10), (x_stem - sign * bw * 0.12, mid_y - 2.0), (x_cusp, mid_y), 18)
+            l1 = _bezier((x_cusp, mid_y), (x_stem - sign * bw * 0.12, mid_y + 2.0), (x_stem, mid_y + total_h * 0.10), (x_stem, bot_y - total_h * 0.27), 18)
+            l2 = _bezier((x_stem, bot_y - total_h * 0.27), (x_stem, bot_y - total_h * 0.12), (x_stem - sign * bw * 0.15, bot_y + 1.5), (x_end, bot_y), 18)
+            _draw_organic_stroke(c, np.vstack([u1, u2[1:], l1[1:], l2[1:]]), med_sw, rng)
+            glyphs[(ch, v)] = _glyph_from_mask(c > 0, ybase)
+
+    for v in (1, 2):
+        if ('|', v) in glyphs: continue
+        rng = np.random.default_rng(400 + v)
+        c = np.zeros((H, W), dtype=np.uint8); cx = W / 2.0; lean = rng.uniform(-2.0, 2.5)
+        pts = _bezier((cx + lean, y_top), (cx + lean * 0.3, y_top + total_h * 0.33),
+                      (cx - lean * 0.3, y_top + total_h * 0.66), (cx - lean, y_bot), 26)
+        _draw_organic_stroke(c, pts, med_sw, rng)
+        glyphs[('|', v)] = _glyph_from_mask(c > 0, ybase)
+
+    # Middle dot '·' (U+00B7) derived from writer's real '.', and hand-drawn bullet '•' (U+2022)
+    for v in (1, 2):
+        if ('·', v) not in glyphs:
+            src = glyphs.get(('.', v)) or glyphs.get(('.', 1))
+            if src is not None:
+                x0, y0, x1, y1 = src['bbox']
+                crop = src['mask'][y0:y1, x0:x1].astype(np.uint8) * 255
+                sh, sw_ = crop.shape
+                nh, nw = max(6, int(round(sh * 1.25))), max(6, int(round(sw_ * 1.25)))
+                res = cv2.resize(crop, (nw, nh), interpolation=cv2.INTER_CUBIC) > 115
+                m = np.zeros((int(round(xh * 1.4)) + nh + 20, nw + 24), dtype=bool)
+                m[16:16 + nh, 12:12 + nw] = res
+                glyphs[('·', v)] = _glyph_from_mask(m, 16 + nh / 2.0 + cap * 0.48)
+            else:
+                c = np.zeros((H, W), dtype=np.uint8)
+                cv2.circle(c, (int(round(W / 2.0)), int(round(ybase - cap * 0.48))), max(3, int(round(med_sw * 0.75))), 255, -1)
+                glyphs[('·', v)] = _glyph_from_mask(c > 0, ybase)
+        if ('•', v) not in glyphs:
+            rng = np.random.default_rng(520 + v)
+            c = np.zeros((H, W), dtype=np.uint8)
+            cx_b, cy_b = W / 2.0, ybase - cap * 0.48
+            # Hand-drawn filled bullet (~20% of cap height) with slight organic oval wobble
+            rx = max(6.0, cap * 0.115 * rng.uniform(0.94, 1.06))
+            ry = max(6.0, cap * 0.115 * rng.uniform(0.94, 1.06))
+            ang = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+            ph = rng.uniform(0, 2 * np.pi)
+            r_mod = 1.0 + 0.06 * np.sin(2 * ang + ph) + 0.04 * np.cos(3 * ang - ph)
+            pts = np.c_[cx_b + rx * r_mod * np.cos(ang), cy_b + ry * r_mod * np.sin(ang)].astype(np.int32)
+            cv2.fillPoly(c, [pts], 255)
+            glyphs[('•', v)] = _glyph_from_mask(c > 0, ybase)
+
+
+# ============================================================ glyph prep & tracing
 def body_top(ch, g):
     if ch in ACC_LOW or ch in ACC_UP or ch in 'ij':
         return g['ybase'] - g['main_bbox'][1]
@@ -352,22 +622,42 @@ def _corners(p):
 
 
 def trace(g, pen, K, delta_pre=0.0):
-    x0, y0, x1, y1 = g['bbox']; pad = 4
+    x0, y0, x1, y1 = g['bbox']; pad = 6
     sub = g['mask'][max(0, y0 - pad):y1 + pad, max(0, x0 - pad):x1 + pad].astype(np.uint8) * 255
     oy, ox = max(0, y0 - pad), max(0, x0 - pad)
     big = cv2.resize(sub, None, fx=UP, fy=UP, interpolation=cv2.INTER_CUBIC)
-    big = cv2.GaussianBlur(big, (0, 0), UP * 0.6)
-    _, big = cv2.threshold(big, 127, 255, cv2.THRESH_BINARY)
-    r = int(round(abs(delta_pre) / 2 * UP))
+    big = cv2.GaussianBlur(big, (0, 0), UP * 0.5)
+    _, big = cv2.threshold(big, 120, 255, cv2.THRESH_BINARY)
+    delta_clamped = max(delta_pre, -1.6)
+    r = int(round(abs(delta_clamped) / 2 * UP))
     if r >= 1:
         ker = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-        big = cv2.dilate(big, ker) if delta_pre > 0 else cv2.erode(big, ker)
+        if delta_clamped > 0:
+            big = cv2.dilate(big, ker)
+        else:
+            lab_b, nb = ndimage.label(big > 0)
+            out_b = np.zeros_like(big)
+            for idx in range(1, nb + 1):
+                comp = (lab_b == idx).astype(np.uint8) * 255
+                area = comp.sum() // 255
+                if area > 120 * UP * UP:
+                    eroded = cv2.erode(comp, ker)
+                    _, n_after = ndimage.label(eroded > 0)
+                    if n_after <= 2 and (eroded.sum() // 255) > 0.35 * area:
+                        comp = eroded
+                    elif r > 1:
+                        er2 = cv2.erode(comp, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (3, 3)))
+                        if (er2.sum() // 255) > 0.45 * area:
+                            comp = er2
+                out_b |= comp
+            big = out_b
     cnts, _ = cv2.findContours(big, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
     ybase = g['ybase']
     P = lambda px, py: (int(round((ox + px / UP - x0) * K + SB0)), int(round((ybase - (oy + py / UP)) * K)))
     for cnt in cnts:
-        if cv2.contourArea(cnt) < 30 * UP * UP / 16: continue
-        p = _resample(_smooth(cnt.reshape(-1, 2).astype(float), SMOOTH), RESAMPLE)
+        if cv2.contourArea(cnt) < 6 * UP * UP / 16: continue
+        is_dot = cv2.contourArea(cnt) < 90 * UP * UP
+        p = _resample(_smooth(cnt.reshape(-1, 2).astype(float), 5 if is_dot else SMOOTH), 3.5 if is_dot else RESAMPLE)
         if len(p) < 6: continue
         corner = _corners(p); pts = [P(*q) for q in p]; n = len(pts)
         pen.moveTo(pts[0])
@@ -380,6 +670,107 @@ def trace(g, pen, K, delta_pre=0.0):
             pen.curveTo(tuple(int(v) for v in np.round(c1)), tuple(int(v) for v in np.round(c2)), b)
         pen.closePath()
     return int(round((x1 - x0) * K)) + 2 * SB0
+
+
+# ============================================================ organic variation & calt
+def _det_rng(key_str):
+    h = int.from_bytes(hashlib.sha256(key_str.encode('utf-8')).digest()[:8], 'little')
+    return np.random.default_rng(h)
+
+
+def organic_jitter_outline(rec, ch, slot_idx, is_authentic_slot=False):
+    if not rec: return rec
+    rng = _det_rng(f'hw-organic|{ch}|{slot_idx}')
+    xs = [p[0] for op, args in rec if args for p in args]
+    ys = [p[1] for op, args in rec if args for p in args]
+    if not xs: return rec
+    cx = (min(xs) + max(xs)) / 2.0
+    span_x = max(120.0, max(xs) - min(xs)); span_y = max(120.0, max(ys) - min(ys))
+    is_punct = (not ch.isalnum())
+    if is_authentic_slot:
+        slant_deg = float(rng.uniform(-0.7, 0.7))
+        sx, sy = float(rng.uniform(0.988, 1.012)), float(rng.uniform(0.988, 1.012))
+        dy = float(rng.uniform(-8.0, 8.0)) if not is_punct else float(rng.uniform(-4.0, 4.0))
+        wobble_amp = 0.0
+    else:
+        tilt_sign = -1.0 if (slot_idx % 2 == 1) else 1.0
+        slant_deg = tilt_sign * float(rng.uniform(1.0, 2.0))
+        sx, sy = float(rng.uniform(0.965, 1.035)), float(rng.uniform(0.975, 1.025))
+        dy = float(rng.uniform(-15.0, 15.0)) if not is_punct else float(rng.uniform(-7.0, 7.0))
+        wobble_amp = 4.2 if not is_punct else 2.2
+    sh = math.tan(math.radians(slant_deg))
+    ph_x, ph_y = float(rng.uniform(0, 2 * math.pi)), float(rng.uniform(0, 2 * math.pi))
+    fx = float(rng.uniform(1.2, 2.2)) * math.pi / span_y
+    fy = float(rng.uniform(1.2, 2.2)) * math.pi / span_x
+
+    def xform(pt):
+        x, y = float(pt[0]), float(pt[1])
+        nx = cx + (x - cx) * sx + y * sy * sh
+        ny = y * sy
+        if wobble_amp > 0.0:
+            nx += wobble_amp * math.sin(y * fx + ph_x)
+            ny += wobble_amp * 0.75 * math.cos(x * fy + ph_y)
+        return (int(round(nx)), int(round(ny + dy)))
+
+    return [(op, tuple(xform(p) for p in args)) if args else (op, args) for op, args in rec]
+
+
+def build_organic_calt_fea(variants):
+    """7-variant prime calt engine with line-start lookahead, cross-space flow & double-letter guard."""
+    multi = [(ch, ns) for ch, ns in sorted(variants.items()) if len(ns) == ORGANIC_VARIANTS]
+    if not multi: return []
+    fea = []
+    for s in range(ORGANIC_VARIANTS):
+        fea.append(f'@v{s} = [{" ".join(ns[s] for _, ns in multi)}];')
+    fea.append(f'@v_all = [{" ".join(f"@v{s}" for s in range(ORGANIC_VARIANTS))}];')
+
+    pinned_followers = {'a': 1, 'e': 2, 'i': 3, 'o': 4, 'u': 5, 'r': 6,
+                        'ä': 1, 'ö': 4, 'ü': 5, 'h': 2, 'l': 3, 'n': 6, 't': 1, 's': 5}
+    f_buckets = {k: [] for k in range(ORGANIC_VARIANTS)}
+    for ch, ns in multi:
+        b = pinned_followers[ch] if ch in pinned_followers else (
+            int.from_bytes(hashlib.md5(('fol|' + ch).encode('utf-8')).digest()[:2], 'little') % ORGANIC_VARIANTS
+        )
+        f_buckets[b].append(ns[0])
+    for k in range(1, ORGANIC_VARIANTS):
+        if f_buckets[k]: fea.append(f'@f{k} = [{" ".join(f_buckets[k])}];')
+
+    n_strides = 4
+    cls_groups = {g: [] for g in range(n_strides)}
+    for ch, ns in multi:
+        g = int.from_bytes(hashlib.md5(('str|' + ch).encode('utf-8')).digest()[:2], 'little') % n_strides
+        cls_groups[g].append(ns)
+    for g in range(n_strides):
+        for s in range(ORGANIC_VARIANTS):
+            fea.append(f'@c{g}_{s} = [{" ".join(ns[s] for ns in cls_groups[g])}];')
+
+    fea.append('feature calt {')
+    fea.append('  lookup calt_line_start_seed {')
+    fea.append("    ignore sub @v_all @v0';")
+    fea.append("    ignore sub space @v0';")
+    for k in range(1, ORGANIC_VARIANTS):
+        if f_buckets[k]: fea.append(f"    sub @v0' @f{k} by @v{k};")
+    fea.append('  } calt_line_start_seed;')
+
+    fea.append('  lookup calt_flow {')
+    for s in range(ORGANIC_VARIANTS):
+        for g in range(n_strides):
+            nxt = (s + 1 + g) % ORGANIC_VARIANTS
+            if nxt != 0: fea.append(f"    sub @v{s} space @c{g}_0' by @c{g}_{nxt};")
+    for s in range(ORGANIC_VARIANTS):
+        for g in range(n_strides):
+            nxt = (s + 1 + g) % ORGANIC_VARIANTS
+            if nxt != 0: fea.append(f"    sub @v{s} @c{g}_0' by @c{g}_{nxt};")
+    fea.append('  } calt_flow;')
+
+    fea.append('  lookup calt_no_double {')
+    for ch, ns in multi:
+        if ch.isalpha() or ch.isdigit():
+            for s in range(ORGANIC_VARIANTS):
+                fea.append(f"    sub {ns[s]} {ns[s]}' by {ns[(s + 1) % ORGANIC_VARIANTS]};")
+    fea.append('  } calt_no_double;')
+    fea.append('} calt;')
+    return fea
 
 
 # ============================================================ spacing / kerning
@@ -416,6 +807,12 @@ def shift(rec, dx):
     return [(op, tuple((p[0] + dx, p[1]) for p in args)) if args else (op, args) for op, args in rec]
 
 
+def slant(rec, angle_deg):
+    sh = math.tan(math.radians(angle_deg))
+    return [(op, tuple((int(round(p[0] + p[1] * sh)), int(round(p[1]))) for p in args)) if args else (op, args)
+            for op, args in rec]
+
+
 def space_all(shapes, metrics):
     new_s, new_m, prof = {}, {}, {}
     for n, rec in shapes.items():
@@ -431,8 +828,14 @@ def space_all(shapes, metrics):
         orr = adv - np.clip(r[band], rmax_b - DEPTH, rmax_b).mean()
         above = (ROWS >= -25) & ok
         lmin, rmax = (np.nanmin(l[above]), np.nanmax(r[above])) if above.sum() >= 2 else (np.nanmin(l), np.nanmax(r))
-        dl = max(round(TARGET_SB - ol), MIN_SB - lmin); dr = max(round(TARGET_SB - orr), MIN_SB - (adv - rmax))
-        new_s[n] = shift(rec, dl); new_m[n] = (int(round(max(120, adv + dl + dr))), 0)
+        bn = _base_gname(n)
+        min_l = 65 if bn in PUNCT_LEFT_AIR else MIN_SB
+        min_r = 65 if bn in PUNCT_RIGHT_AIR else MIN_SB
+        dl = max(round(TARGET_SB - ol), min_l - lmin); dr = max(round(TARGET_SB - orr), min_r - (adv - rmax))
+        shifted = shift(rec, dl)
+        xs_all = [p[0] for op, args in shifted if args for p in args]
+        lsb = int(round(min(xs_all))) if xs_all else 0
+        new_s[n] = shifted; new_m[n] = (int(round(max(120, adv + dl + dr))), lsb)
     for n, rec in new_s.items():
         prof[n] = profile(rec) if rec else (None, None)
     return new_s, new_m, prof
@@ -444,16 +847,215 @@ def pair_kern(prof, metrics, names):
         la, ra = prof[a]
         if ra is None: continue
         adva = metrics[a][0]; rmax = np.nanmax(ra); ra_c = np.clip(ra, rmax - DEPTH, rmax)
+        ba = _base_gname(a)
         for b in names:
             lb, rb = prof[b]
             if lb is None: continue
+            bb = _base_gname(b)
             lmin = np.nanmin(lb); lb_c = np.clip(lb, lmin, lmin + DEPTH)
             both = (~np.isnan(ra)) & (~np.isnan(lb))
             if both.sum() < 2: continue
             k = int(round(TARGET_GAP - ((adva - ra_c[both]) + lb_c[both]).min()))
-            k = max(MAX_KERN, min(MIN_KERN, k))
+            if ba in PUNCT_KERN_GUARD or bb in PUNCT_KERN_GUARD:
+                neg_cap = -45 if (ba in OVERHANG_CAPS and bb in ('period', 'comma')) else -20
+                k = max(neg_cap, min(MIN_KERN, k))
+            else:
+                k = max(MAX_KERN, min(MIN_KERN, k))
             if abs(k) >= 12: kern[(a, b)] = k
     return kern
+
+
+def parse_drop(spec):
+    out = set()
+    for tok in (spec or '').split(','):
+        tok = tok.strip()
+        if ':' in tok:
+            ch, v = tok.rsplit(':', 1)
+            if ch and v.isdigit(): out.add((ch, int(v)))
+    return out
+
+
+def parse_prefer(spec):
+    out = {}
+    for tok in (spec or '').split(';'):
+        tok = tok.strip()
+        if ':' in tok:
+            ch, vs = tok.split(':', 1)
+            order = [int(x) for x in vs.split(',') if x.strip().isdigit()]
+            if ch and order: out[ch] = order
+    return out
+
+
+def write_contact_sheet(glyphs, out_path):
+    label_font = None
+    for cand in ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+                 '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf'):
+        if os.path.exists(cand):
+            label_font = ImageFont.truetype(cand, 14); break
+    if label_font is None: label_font = ImageFont.load_default()
+    keys = sorted(glyphs, key=lambda k: (k[0], k[1])); tw, th, cols = 115, 136, 20
+    sheet = Image.new('RGB', (cols * tw, (len(keys) + cols - 1) // cols * th), (255, 255, 255))
+    sd = ImageDraw.Draw(sheet)
+    for i, k in enumerate(keys):
+        g = glyphs[k]; x0, y0, x1, y1 = g['bbox']
+        m = (~g['mask'][y0:y1, x0:x1]).astype(np.uint8) * 255
+        crop = Image.fromarray(m).convert('RGB')
+        sc = min((tw - 12) / max(1, crop.width), (th - 28) / max(1, crop.height), 1.0)
+        crop = crop.resize((max(1, int(crop.width * sc)), max(1, int(crop.height * sc))), Image.Resampling.NEAREST)
+        r, c = divmod(i, cols); xt, yt = c * tw, r * th
+        sd.rectangle([xt, yt, xt + tw - 1, yt + th - 1], outline=(235, 235, 235))
+        sd.text((xt + 5, yt + 3), f'{k[0]} v{k[1]}', font=label_font, fill=(25, 75, 165))
+        sheet.paste(crop, (xt + (tw - crop.width) // 2, yt + 24 + (th - 28 - crop.height) // 2))
+    sheet.save(out_path)
+
+
+def compile_style(glyphs, observed, XH, ASC, CAP_T, DIG_T, K, SW, family, style_spec,
+                  version, out_dir, organic=False, prefer_map=None, split_dirs=False):
+    prefer_map = prefer_map or {}
+    weight_mult = style_spec['weight_mult']
+    italic = style_spec['italic']
+    weight_class = style_spec['weight_class']
+    ribbi_family = style_spec['ribbi_family']
+    ribbi_style = style_spec['ribbi_style']
+    typo_subfamily = style_spec['typo_subfamily']
+    file_suffix = style_spec['file_suffix']
+
+    def nscale(ch, g):
+        top = body_top(ch, g)
+        tgt = (XH if ch in XSET or ch in ACC_LOW or ch in DSET else ASC if ch in ASET else
+               CAP_T if ch in CAPS or ch in ACC_UP else DIG_T if ch in DIGITS else None)
+        return 1.0 if tgt is None else float(np.clip(tgt / max(top, 1), *NORM_CLIP))
+
+    T_SW = float(np.median([w for (c, v), w in SW.items() if c.isalpha()])) * weight_mult
+    shapes, metrics, cmap, variants = {}, {}, {}, {}
+
+    for ch in sorted({c for c, v in glyphs}):
+        avail_vs = sorted(v for (c, v) in glyphs if c == ch)
+        if ch in prefer_map:
+            pref = [v for v in prefer_map[ch] if v in avail_vs]
+            avail_vs = pref + [v for v in avail_vs if v not in pref]
+        traced_auth = []
+        for v in avail_vs:
+            g = glyphs[(ch, v)]; s = nscale(ch, g)
+            rec = RecordingPen()
+            delta_pre = 0.0 if ch in ('•', '·') else (T_SW - SW[(ch, v)]) / s
+            adv = trace(g, rec, K * s, delta_pre)
+            if rec.value: traced_auth.append((rec.value, adv))
+        if not traced_auth: continue
+
+        names = []
+        if organic:
+            n_auth = len(traced_auth)
+            for slot in range(ORGANIC_VARIANTS):
+                src_idx = slot % n_auth if slot < n_auth else (slot - n_auth) % n_auth
+                src_rec, src_adv = traced_auth[src_idx]
+                j_rec = organic_jitter_outline(src_rec, ch, slot, is_authentic_slot=(slot < n_auth))
+                val = slant(j_rec, ITALIC_DEG) if italic else j_rec
+                n = gname(ch) if slot == 0 else f'{gname(ch)}.alt{slot}'
+                shapes[n] = val; metrics[n] = (src_adv, 0); names.append(n)
+        else:
+            for slot, (src_rec, src_adv) in enumerate(traced_auth):
+                val = slant(src_rec, ITALIC_DEG) if italic else src_rec
+                n = gname(ch) if slot == 0 else f'{gname(ch)}.alt{slot}'
+                shapes[n] = val; metrics[n] = (src_adv, 0); names.append(n)
+        if names: cmap[ord(ch)] = names[0]; variants[ch] = names
+
+    shapes['.notdef'] = []; metrics['.notdef'] = (500, 0)
+    shapes['space'] = []; metrics['space'] = (360, 0)
+    cmap[0x20] = cmap[0xA0] = 'space'
+    for a, b in ((0x201D, 0x201C), (0x2019, 0x2018), (0x2014, 0x2013)):
+        if b in cmap and a not in cmap: cmap[a] = cmap[b]
+
+    shapes, metrics, PROF = space_all(shapes, metrics)
+    base_names = [ns[0] for ns in variants.values()]
+    KERN = pair_kern(PROF, metrics, base_names)
+    meas = {}
+    for ca, ga, cb, gb in observed:
+        if ca not in variants or cb not in variants: continue
+        na, nb = variants[ca][0], variants[cb][0]
+        gap_px = gb['bbox'][0] - ga['bbox'][2]
+        sa, sb_ = nscale(ca, ga), nscale(cb, gb)
+        gap_u = gap_px * K * (sa + sb_) / 2
+        la, ra = PROF[na]; lb, rb = PROF[nb]
+        rsb_a = metrics[na][0] - np.nanmax(ra); lsb_b = np.nanmin(lb)
+        meas.setdefault((na, nb), []).append(gap_u - (rsb_a + lsb_b))
+    for k, vals in meas.items():
+        v = int(round(float(np.median(vals))))
+        neg_cap = -20 if (_base_gname(k[0]) in PUNCT_KERN_GUARD or _base_gname(k[1]) in PUNCT_KERN_GUARD) else MAX_KERN
+        v = max(neg_cap, min(MIN_KERN * 3, v))
+        if abs(v) >= 12: KERN[k] = v
+        else: KERN.pop(k, None)
+
+    order = ['.notdef', 'space'] + sorted(n for n in shapes if n not in ('.notdef', 'space'))
+    cls = {}; fea = ['languagesystem DFLT dflt;', 'languagesystem latn dflt;']
+    for ch, ns in variants.items():
+        cls[ns[0]] = f'@k_{ns[0].replace(".", "_")}'; fea.append(f'{cls[ns[0]]} = [{" ".join(ns)}];')
+    fea.append('feature kern {')
+    fea += [f'  pos {cls[a]} {cls[b]} {v};' for (a, b), v in sorted(KERN.items())]
+    fea.append('} kern;')
+    if organic:
+        fea.extend(build_organic_calt_fea(variants))
+    else:
+        multi = [ns for ns in variants.values() if len(ns) >= 2]
+        if multi:
+            fea.append(f'@set1 = [{" ".join(n[0] for n in multi)}];')
+            fea.append(f'@set2 = [{" ".join(n[1] for n in multi)}];')
+            fea.append(f'@set3 = [{" ".join(n[2] if len(n) >= 3 else n[1] for n in multi)}];')
+            fea += ['feature calt {', "  sub @set1 @set1' by @set2;", "  sub @set2 @set1' by @set3;", '} calt;']
+    FEA = '\n'.join(fea)
+
+    ps = f"{family.replace(' ', '')}-{file_suffix}"
+    full_name = f"{family} {typo_subfamily}" if typo_subfamily != 'Regular' else family
+    names = dict(familyName=ribbi_family, styleName=ribbi_style, psName=ps, version=f'Version {version}',
+                 fullName=full_name, uniqueFontIdentifier=f'{ps};{version}',
+                 typographicFamily=family, typographicSubfamily=typo_subfamily)
+
+    is_bold = (weight_class >= 700)
+    fs_sel = (0x01 if italic else 0) | (0x20 if is_bold else 0) | (0x40 if not italic and not is_bold else 0) | 0x80
+    mac_style = (1 if is_bold else 0) | (2 if italic else 0)
+    italic_angle = -ITALIC_DEG if italic else 0.0
+
+    def common(fb):
+        fb.setupGlyphOrder(order); fb.setupCharacterMap(cmap); fb.setupHorizontalMetrics(metrics)
+        fb.setupHorizontalHeader(ascent=900, descent=-280, lineGap=0); fb.setupNameTable(names)
+        fb.setupOS2(version=4, sTypoAscender=900, sTypoDescender=-280, sTypoLineGap=0,
+                    usWinAscent=980, usWinDescent=320, sCapHeight=700, sxHeight=int(XH * K),
+                    usWeightClass=weight_class, fsSelection=fs_sel,
+                    ulCodePageRange1=0x20000003, ulCodePageRange2=0, achVendID='HAND', fsType=0)
+        fb.font['OS/2'].panose.bFamilyType = 3
+        fb.font['OS/2'].panose.bWeight = 4 if weight_class <= 300 else (8 if weight_class >= 700 else 5)
+        fb.font['head'].macStyle = mac_style
+        fb.font['head'].flags |= 0x0003
+        fb.setupPost(isFixedPitch=0, italicAngle=italic_angle, underlinePosition=-100, underlineThickness=60)
+        addOpenTypeFeaturesFromString(fb.font, FEA)
+
+    ttf_dir = os.path.join(out_dir, 'TTF') if split_dirs else out_dir
+    otf_dir = os.path.join(out_dir, 'OTF') if split_dirs else out_dir
+    os.makedirs(ttf_dir, exist_ok=True); os.makedirs(otf_dir, exist_ok=True)
+    ttf_path = os.path.join(ttf_dir, ps + '.ttf')
+    otf_path = os.path.join(otf_dir, ps + '.otf')
+
+    fb = FontBuilder(UPM, isTTF=True); gl = {}
+    for n, rec in shapes.items():
+        tp = TTGlyphPen(None); pen = Cu2QuPen(tp, max_err=1.0)
+        for op, a in rec: getattr(pen, op)(*a)
+        gl[n] = tp.glyph()
+    fb.setupGlyf(gl); common(fb); fb.setupDummyDSIG()
+    gasp = newTable('gasp'); gasp.version = 1; gasp.gaspRange = {0xFFFF: 0x000F}
+    fb.font['gasp'] = gasp
+    fb.save(ttf_path)
+
+    fb = FontBuilder(UPM, isTTF=False); css = {}
+    for n, rec in shapes.items():
+        pen = T2CharStringPen(metrics[n][0], None)
+        for op, a in rec: getattr(pen, op)(*a)
+        css[n] = pen.getCharString()
+    fb.setupGlyphOrder(order)
+    fb.setupCFF(ps, {'FullName': full_name, 'FamilyName': family, 'Weight': typo_subfamily}, css, {})
+    common(fb); fb.save(otf_path)
+
+    print(f'  built {ps}: glyphs={len(shapes)} kern={len(KERN)} ({len(meas)} measured) organic={organic}')
+    return ttf_path, otf_path
 
 
 # ============================================================ main
@@ -464,19 +1066,24 @@ def main():
     ap.add_argument('--family', default='My Hand')
     ap.add_argument('--style', default='Regular')
     ap.add_argument('--version', default='1.0')
-    ap.add_argument('--weight', type=float, default=1.0, help='stroke width multiplier (1.1 = 10%% bolder)')
+    ap.add_argument('--weight', type=float, default=1.05, help='stroke width multiplier (1.1 = 10%% bolder)')
+    ap.add_argument('--family-set', action='store_true', help='build all 6 styles (Light/Regular/Bold + Italics)')
+    ap.add_argument('--organic', action='store_true', help='expand to 7 organic variants/char with prime calt + line-start lookahead')
+    ap.add_argument('--synthesize-missing', action='store_true', help='synthesize [ ] { } < > \\ | _ if absent from scan')
+    ap.add_argument('--drop', default='', help='comma-separated glyph variants to drop, e.g. "Ê:2,ß:2"')
+    ap.add_argument('--prefer', default='', help='semicolon-separated variant order overrides, e.g. "R:2,3,1;a:1,3,2"')
     ap.add_argument('--out', default='out')
     args = ap.parse_args()
+
     os.makedirs(args.out, exist_ok=True)
     L = json.load(open(args.layout))
     scans = sorted(args.scans)
-    pages = {}
+    pages = {i + 1: register(path, L) for i, path in enumerate(scans)}
     for i, path in enumerate(scans):
-        pages[i + 1] = register(path, L); print(f'registered page {i+1}: {path}')
+        print(f'registered page {i+1}: {path}')
 
     XH_GUESS = L['guides_pt']['xheight'] * SCALE
-    glyphs = {}            # (ch, variant) -> g
-    observed = []          # (ch_a, g_a, ch_b, g_b) consecutive pairs from sentences/kerning lines
+    glyphs, observed = {}, []
     for ln in L['lines']:
         if ln['page'] not in pages: continue
         sub, ybase, guides = strip(pages[ln['page']], ln, L)
@@ -487,11 +1094,6 @@ def main():
             for ch, g in seq:
                 glyphs.setdefault((ch, v), g)
         else:
-            for ch, g in seq:
-                key = next((k for k in ((ch, 1), (ch, 2), (ch, 3)) if k not in glyphs), None)
-                if key and key[1] > 1 and (ch, 1) in glyphs:   # extra variant from running text
-                    pass
-            # adjacent pairs inside words for measured kerning
             words = words_of(ln['text']); i = 0
             for w in words:
                 chunk = seq[i:i + len(w)]; i += len(w)
@@ -501,18 +1103,17 @@ def main():
     if not glyphs:
         sys.exit('no glyphs found')
 
-    # contact sheet so you can check every assignment by eye
-    keys = sorted(glyphs, key=lambda k: (k[0], k[1])); tw, th, cols = 110, 130, 20
-    sheet = np.full(((len(keys) + cols - 1) // cols * th, cols * tw), 255, np.uint8)
-    for i, k in enumerate(keys):
-        g = glyphs[k]; x0, y0, x1, y1 = g['bbox']
-        m = (~g['mask'][y0:y1, x0:x1]).astype(np.uint8) * 255
-        sc = min((tw - 10) / max(1, m.shape[1]), (th - 24) / max(1, m.shape[0]), 1.0)
-        m = cv2.resize(m, (max(1, int(m.shape[1] * sc)), max(1, int(m.shape[0] * sc))))
-        r, c = divmod(i, cols); tile = sheet[r * th:(r + 1) * th, c * tw:(c + 1) * tw]
-        tile[20:20 + m.shape[0], 5:5 + m.shape[1]] = m
-        cv2.putText(tile, f'{k[0]} v{k[1]}'.encode('ascii', 'replace').decode(), (3, 14), cv2.FONT_HERSHEY_SIMPLEX, 0.45, 0, 1)
-    cv2.imwrite(os.path.join(args.out, 'glyphs-check.png'), sheet)
+    for k in parse_drop(args.drop):
+        if k in glyphs:
+            del glyphs[k]; print(f'dropped glyph {k[0]!r} v{k[1]}')
+
+    if args.synthesize_missing:
+        tmp_p = {k: prepared(k[0], g) for k, g in glyphs.items()}
+        med0 = lambda S: float(np.median([body_top(c, g) for (c, v), g in tmp_p.items() if c in S] or [XH_GUESS]))
+        med_sw = float(np.median([stroke_width(g) for (c, v), g in glyphs.items() if c.isalpha()]))
+        synthesize_missing_glyphs(glyphs, med0(XSET), med0(CAPS), med_sw)
+
+    write_contact_sheet(glyphs, os.path.join(args.out, 'glyphs-check.png'))
 
     glyphs = {k: prepared(k[0], g) for k, g in glyphs.items()}
     med = lambda S: float(np.median([body_top(c, g) for (c, v), g in glyphs.items() if c in S] or [XH_GUESS]))
@@ -528,98 +1129,43 @@ def main():
         return 1.0 if tgt is None else float(np.clip(tgt / max(top, 1), *NORM_CLIP))
 
     SW = {k: stroke_width(g) * nscale(k[0], g) for k, g in glyphs.items()}
-    T_SW = float(np.median([w for (c, v), w in SW.items() if c.isalpha()])) * args.weight
+    prefer_map = parse_prefer(args.prefer)
+    fam = args.family
 
-    shapes, metrics, cmap, variants = {}, {}, {}, {}
-    for ch in sorted({c for c, v in glyphs}):
-        names = []
-        for i, v in enumerate(sorted(v for (c, v) in glyphs if c == ch)):
-            g = glyphs[(ch, v)]; s = nscale(ch, g)
-            n = gname(ch) if i == 0 else f'{gname(ch)}.alt{i}'
-            rec = RecordingPen()
-            adv = trace(g, rec, K * s, (T_SW - SW[(ch, v)]) / s)
-            if not rec.value: continue
-            shapes[n] = rec.value; metrics[n] = (adv, 0); names.append(n)
-        if names: cmap[ord(ch)] = names[0]; variants[ch] = names
-    shapes['.notdef'] = []; metrics['.notdef'] = (500, 0)
-    shapes['space'] = []; metrics['space'] = (360, 0)
-    cmap[0x20] = cmap[0xA0] = 'space'
-    for a, b in ((0x201D, 0x201C), (0x2019, 0x2018), (0x2014, 0x2013)):
-        if b in cmap and a not in cmap: cmap[a] = cmap[b]
+    if args.family_set:
+        styles = [
+            dict(weight_mult=0.72, italic=False, weight_class=300, ribbi_family=f'{fam} Light', ribbi_style='Regular', typo_subfamily='Light', file_suffix='Light'),
+            dict(weight_mult=0.72, italic=True,  weight_class=300, ribbi_family=f'{fam} Light', ribbi_style='Italic',  typo_subfamily='Light Italic', file_suffix='LightItalic'),
+            dict(weight_mult=1.05, italic=False, weight_class=400, ribbi_family=fam,            ribbi_style='Regular', typo_subfamily='Regular', file_suffix='Regular'),
+            dict(weight_mult=1.05, italic=True,  weight_class=400, ribbi_family=fam,            ribbi_style='Italic',  typo_subfamily='Italic', file_suffix='Italic'),
+            dict(weight_mult=1.55, italic=False, weight_class=700, ribbi_family=fam,            ribbi_style='Bold',    typo_subfamily='Bold', file_suffix='Bold'),
+            dict(weight_mult=1.55, italic=True,  weight_class=700, ribbi_family=fam,            ribbi_style='Bold Italic', typo_subfamily='Bold Italic', file_suffix='BoldItalic'),
+        ]
+    else:
+        styles = [dict(weight_mult=args.weight, italic=('italic' in args.style.lower()),
+                       weight_class=700 if 'bold' in args.style.lower() else 300 if 'light' in args.style.lower() else 400,
+                       ribbi_family=fam, ribbi_style=args.style, typo_subfamily=args.style, file_suffix=args.style.replace(' ', ''))]
 
-    shapes, metrics, PROF = space_all(shapes, metrics)
-    base = [ns[0] for ns in variants.values()]
-    KERN = pair_kern(PROF, metrics, base)
-    # measured kerning from running text overrides computed values
-    meas = {}
-    for ca, ga, cb, gb in observed:
-        if ca not in variants or cb not in variants: continue
-        na, nb = variants[ca][0], variants[cb][0]
-        gap_px = gb['bbox'][0] - ga['bbox'][2]
-        sa, sb_ = nscale(ca, ga), nscale(cb, gb)
-        gap_u = gap_px * K * (sa + sb_) / 2
-        la, ra = PROF[na]; lb, rb = PROF[nb]
-        rsb_a = metrics[na][0] - np.nanmax(ra); lsb_b = np.nanmin(lb)
-        meas.setdefault((na, nb), []).append(gap_u - (rsb_a + lsb_b))
-    for k, vals in meas.items():
-        v = int(round(float(np.median(vals))))
-        v = max(MAX_KERN, min(MIN_KERN * 3, v))
-        if abs(v) >= 12: KERN[k] = v
-        else: KERN.pop(k, None)
-    print(f'glyphs {len(shapes)}  kern pairs {len(KERN)} ({len(meas)} measured from your writing)')
-
-    order = ['.notdef', 'space'] + sorted(n for n in shapes if n not in ('.notdef', 'space'))
-    cls = {}; fea = []
-    for ch, ns in variants.items():
-        cls[ns[0]] = f'@k_{ns[0].replace(".", "_")}'; fea.append(f'{cls[ns[0]]} = [{" ".join(ns)}];')
-    fea.append('feature kern {'); fea += [f'  pos {cls[a]} {cls[b]} {v};' for (a, b), v in sorted(KERN.items())]; fea.append('} kern;')
-    multi = [ns for ns in variants.values() if len(ns) >= 2]
-    if multi:
-        fea.append(f'@set1 = [{" ".join(n[0] for n in multi)}];')
-        fea.append(f'@set2 = [{" ".join(n[1] for n in multi)}];')
-        fea.append(f'@set3 = [{" ".join(n[2] if len(n) >= 3 else n[1] for n in multi)}];')
-        fea += ['feature calt {', "  sub @set1 @set1' by @set2;", "  sub @set2 @set1' by @set3;", '} calt;']
-    FEA = '\n'.join(fea)
-
-    ps = f"{args.family.replace(' ', '')}-{args.style}"
-    names = dict(familyName=args.family, styleName=args.style, psName=ps, version=f'Version {args.version}',
-                 fullName=f'{args.family} {args.style}', uniqueFontIdentifier=f'{ps};{args.version}',
-                 typographicFamily=args.family, typographicSubfamily=args.style)
-
-    def common(fb):
-        fb.setupGlyphOrder(order); fb.setupCharacterMap(cmap); fb.setupHorizontalMetrics(metrics)
-        fb.setupHorizontalHeader(ascent=900, descent=-280, lineGap=0); fb.setupNameTable(names)
-        fb.setupOS2(sTypoAscender=900, sTypoDescender=-280, sTypoLineGap=0, usWinAscent=980, usWinDescent=320,
-                    sCapHeight=700, sxHeight=int(XH * K), usWeightClass=500, achVendID='HAND', fsType=0)
-        fb.setupPost(isFixedPitch=0, italicAngle=0, underlinePosition=-100, underlineThickness=60)
-        addOpenTypeFeaturesFromString(fb.font, FEA)
-
-    fb = FontBuilder(UPM, isTTF=True); gl = {}
-    for n, rec in shapes.items():
-        tp = TTGlyphPen(None); pen = Cu2QuPen(tp, max_err=1.0)
-        for op, a in rec: getattr(pen, op)(*a)
-        gl[n] = tp.glyph()
-    fb.setupGlyf(gl); common(fb); fb.setupDummyDSIG(); fb.save(os.path.join(args.out, ps + '.ttf'))
-    fb = FontBuilder(UPM, isTTF=False); css = {}
-    for n, rec in shapes.items():
-        pen = T2CharStringPen(metrics[n][0], None)
-        for op, a in rec: getattr(pen, op)(*a)
-        css[n] = pen.getCharString()
-    fb.setupGlyphOrder(order)
-    fb.setupCFF(ps, {'FullName': f'{args.family} {args.style}', 'FamilyName': args.family, 'Weight': args.style}, css, {})
-    common(fb); fb.save(os.path.join(args.out, ps + '.otf'))
+    reg_ttf = None
+    for st in styles:
+        ttf_p, _ = compile_style(glyphs, observed, XH, ASC, CAP_T, DIG_T, K, SW, fam, st,
+                                 args.version, args.out, organic=args.organic,
+                                 prefer_map=prefer_map, split_dirs=args.family_set)
+        if st['file_suffix'] == 'Regular' or reg_ttf is None:
+            reg_ttf = ttf_p
 
     # specimen
-    from PIL import ImageDraw, ImageFont
-    ttf = os.path.join(args.out, ps + '.ttf')
-    im = Image.new('RGB', (1600, 520), (140, 80, 200)); d = ImageDraw.Draw(im)
-    f = ImageFont.truetype(ttf, 46); y = 20
-    for t in ['ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789', 'abcdefghijklmnopqrstuvwxyz äöü ÄÖÜ ß åÅ',
-              'The quick brown fox jumps over the lazy dog.', 'Falsches Üben von Xylophonmusik quält jeden größeren Zwerg.',
+    im = Image.new('RGB', (1680, 620), (251, 249, 244)); d = ImageDraw.Draw(im)
+    f = ImageFont.truetype(reg_ttf, 46); y = 24
+    for t in ['ABCDEFGHIJKLMNOPQRSTUVWXYZ 0123456789',
+              'abcdefghijklmnopqrstuvwxyz äöü ÄÖÜ ß åÅ',
+              'Brackets & symbols: (round) [square] {curly} <angle> / \\ | _ ~ ^ ° §',
+              'The quick brown fox jumps over the lazy dog.',
+              'Falsches Üben von Xylophonmusik quält jeden größeren Zwerg.',
               'Voix ambiguë d\'un cœur qui préfère les kiwis. ¿Qué? ¡Sí! Så är det.',
               '„Wirklich?“ – 19,50 € & 100 % (Ja!)']:
-        d.text((30, y), t, font=f, fill=(255, 255, 255), features=['kern', 'calt']); y += 78
-    im.save(os.path.join(args.out, ps + '-specimen.png'))
+        d.text((32, y), t, font=f, fill=(28, 45, 90), features=['kern', 'calt']); y += 82
+    im.save(os.path.join(args.out, f"{fam.replace(' ', '')}-specimen.png"))
     print('written to', args.out)
 
 

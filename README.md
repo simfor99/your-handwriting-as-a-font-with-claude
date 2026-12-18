@@ -12,6 +12,23 @@ prompt. Everything else happens inside Claude. (There *is* a script in this repo
 Claude fetches and runs it, so every font is built the same way. You don't need to
 look at it; see *For experts* at the bottom if you want to.)
 
+> **Fork enhancements** (based on [markusfreise/your-handwriting-as-a-font-with-claude](https://github.com/markusfreise/your-handwriting-as-a-font-with-claude), MIT):
+> - **Microsoft Word & Windows fix:** Sets `OS/2 v4` `ulCodePageRange1` (Latin 1/2 + Mac), registers both `DFLT` and `latn` scripts in `GSUB`/`GPOS`, adds a `gasp` table and PANOSE handwriting hint so Word on Windows renders the font reliably and executes `calt` + `kern`. *(In Word: `Ctrl+D` → Advanced → enable **Use Contextual Alternates** / **Kontextbedingte Alternativen verwenden**.)*
+> - **Fine-pen & diacritic preservation:** Keeps small `i`/`j`/umlaut dots (`minarea=10`, dot-safe erosion), strips only full-width printed template lines instead of erasing thin horizontal pen strokes, preserves base-letter height separately from floating diacritics, and renders Unicode labels on `glyphs-check.png`.
+> - **Extended 5-page template:** Adds `[ ] { } < > \ | _ ~ ^ ° § · •` to page 2 of `handwriting_template_flow.pdf` (`template_flow_layout.json`) while keeping `template_flow_layout_v1.json` + `--synthesize-missing` for older scans.
+> - **6-style family (`--family-set`) & Organic 7-variant mode (`--organic`):** Builds RIBBI-linked `Light`, `Light Italic`, `Regular`, `Italic`, `Bold`, `Bold Italic` (`Ctrl+B` / `Ctrl+I` in Word) and optionally expands to 7 prime-cycled variants per character with line-start lookahead, cross-space carry-over, and double-letter protection.
+> - **Generic CLI controls:** `--drop "Ê:2,ß:2"` and `--prefer "R:2,3,1"` to drop scan outliers or reorder variants without editing code.
+>
+> ```bash
+> # Full 6-style organic family from the extended 5-page template:
+> python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
+>     --family "My Hand Organic" --family-set --organic --out out/
+>
+> # Backwards-compatible build from scans of the original v1 template:
+> python3 build_font.py --scans scans/page-*.png --layout template_flow_layout_v1.json \
+>     --family "My Hand Organic" --family-set --organic --synthesize-missing --out out/
+> ```
+
 ---
 
 ## 1. Print
