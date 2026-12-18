@@ -44,7 +44,7 @@ ITALIC_DEG = 11.5
 ORGANIC_VARIANTS = 7   # prime -> breaks periodic 2/3-cycle loops in calt
 
 DESCENDERS = set('gjpqyß,;()[]{}/\\@$§„‚çµ|_')
-NOSNAP = set('"\'“‘·-–=+*°^~¿¡:<>[]{}|_\\')
+NOSNAP = set('"\'“‘·•-–=+*°^~¿¡:<>[]{}|_\\')
 XSET = set('aceimnorsuvwxzæøœ')
 ASET = set('bdfhkltß')
 DSET = set('gjpqy')
@@ -64,7 +64,7 @@ NAMES = {'.': 'period', ',': 'comma', ';': 'semicolon', ':': 'colon', '!': 'excl
          '&': 'ampersand', '@': 'at', '€': 'Euro', '$': 'dollar', '£': 'sterling',
          '%': 'percent', '*': 'asterisk', '+': 'plus', '=': 'equal', '#': 'numbersign',
          '„': 'quotedblbase', '“': 'quotedblleft', '‚': 'quotesinglbase', '‘': 'quoteleft',
-         '«': 'guillemotleft', '»': 'guillemotright', '·': 'periodcentered',
+         '«': 'guillemotleft', '»': 'guillemotright', '·': 'periodcentered', '•': 'bullet',
          '¿': 'questiondown', '¡': 'exclamdown',
          'Ä': 'Adieresis', 'Ö': 'Odieresis', 'Ü': 'Udieresis', 'Å': 'Aring', 'Æ': 'AE', 'Ø': 'Oslash',
          'À': 'Agrave', 'Â': 'Acircumflex', 'Ç': 'Ccedilla', 'É': 'Eacute', 'È': 'Egrave',
@@ -304,7 +304,7 @@ def split_group(g, lab, mask, n):
 
 
 EXP_W = {}
-for c in "iljI1!.,;:'|‚‘¡°": EXP_W[c] = 0.45
+for c in "iljI1!.,;:'|‚‘¡°·•": EXP_W[c] = 0.45
 for c in "ftrsJ()[]{}/\\<>~^§": EXP_W[c] = 0.75
 for c in "mwMWÆŒ%@„“«»&_": EXP_W[c] = 1.45
 for c in "ABCDEFGHKLNOPQRSTUVXYZÄÖÜÅØÀÂÇÉÈÊËÎÏÔÙÛŸÁÍÓÚÑ": EXP_W[c] = 1.15
@@ -544,6 +544,37 @@ def synthesize_missing_glyphs(glyphs, xh, cap, med_sw):
                       (cx - lean * 0.3, y_top + total_h * 0.66), (cx - lean, y_bot), 26)
         _draw_organic_stroke(c, pts, med_sw, rng)
         glyphs[('|', v)] = _glyph_from_mask(c > 0, ybase)
+
+    # Middle dot '·' (U+00B7) derived from writer's real '.', and hand-drawn bullet '•' (U+2022)
+    for v in (1, 2):
+        if ('·', v) not in glyphs:
+            src = glyphs.get(('.', v)) or glyphs.get(('.', 1))
+            if src is not None:
+                x0, y0, x1, y1 = src['bbox']
+                crop = src['mask'][y0:y1, x0:x1].astype(np.uint8) * 255
+                sh, sw_ = crop.shape
+                nh, nw = max(6, int(round(sh * 1.25))), max(6, int(round(sw_ * 1.25)))
+                res = cv2.resize(crop, (nw, nh), interpolation=cv2.INTER_CUBIC) > 115
+                m = np.zeros((int(round(xh * 1.4)) + nh + 20, nw + 24), dtype=bool)
+                m[16:16 + nh, 12:12 + nw] = res
+                glyphs[('·', v)] = _glyph_from_mask(m, 16 + nh / 2.0 + cap * 0.48)
+            else:
+                c = np.zeros((H, W), dtype=np.uint8)
+                cv2.circle(c, (int(round(W / 2.0)), int(round(ybase - cap * 0.48))), max(3, int(round(med_sw * 0.75))), 255, -1)
+                glyphs[('·', v)] = _glyph_from_mask(c > 0, ybase)
+        if ('•', v) not in glyphs:
+            rng = np.random.default_rng(520 + v)
+            c = np.zeros((H, W), dtype=np.uint8)
+            cx_b, cy_b = W / 2.0, ybase - cap * 0.48
+            # Hand-drawn filled bullet (~20% of cap height) with slight organic oval wobble
+            rx = max(6.0, cap * 0.115 * rng.uniform(0.94, 1.06))
+            ry = max(6.0, cap * 0.115 * rng.uniform(0.94, 1.06))
+            ang = np.linspace(0, 2 * np.pi, 36, endpoint=False)
+            ph = rng.uniform(0, 2 * np.pi)
+            r_mod = 1.0 + 0.06 * np.sin(2 * ang + ph) + 0.04 * np.cos(3 * ang - ph)
+            pts = np.c_[cx_b + rx * r_mod * np.cos(ang), cy_b + ry * r_mod * np.sin(ang)].astype(np.int32)
+            cv2.fillPoly(c, [pts], 255)
+            glyphs[('•', v)] = _glyph_from_mask(c > 0, ybase)
 
 
 # ============================================================ glyph prep & tracing
@@ -907,7 +938,8 @@ def compile_style(glyphs, observed, XH, ASC, CAP_T, DIG_T, K, SW, family, style_
         for v in avail_vs:
             g = glyphs[(ch, v)]; s = nscale(ch, g)
             rec = RecordingPen()
-            adv = trace(g, rec, K * s, (T_SW - SW[(ch, v)]) / s)
+            delta_pre = 0.0 if ch in ('•', '·') else (T_SW - SW[(ch, v)]) / s
+            adv = trace(g, rec, K * s, delta_pre)
             if rec.value: traced_auth.append((rec.value, adv))
         if not traced_auth: continue
 
