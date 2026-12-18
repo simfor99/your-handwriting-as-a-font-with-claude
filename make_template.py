@@ -47,7 +47,8 @@ GLYPH_LINES = [
 ]
 
 SENTENCES = [
-    ("en", "The quick brown fox jumps over the lazy dog. Sphinx of black quartz, judge my vow!"),
+    ("en", "The quick brown fox jumps over the lazy dog."),
+    ("en", "Sphinx of black quartz, judge my vow!"),
     ("en", "When the noise fades, you will hear your soul's real longings."),
     ("de", "Falsches Üben von Xylophonmusik quält jeden größeren Zwerg."),
     ("de", "Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich."),
@@ -55,16 +56,20 @@ SENTENCES = [
     ("sv", "Flygande bäckasiner söka hwila på mjuka tuvor. Så är det bara."),
     ("fr", "Voix ambiguë d'un cœur qui, au zéphyr, préfère les jattes de kiwis."),
     ("es", "El veloz murciélago hindú comía feliz cardillo y kiwi. ¿Qué? ¡Sí!"),
-    ("mix", "„Wirklich?“ – ‚Ja.‘ (Kein Witz.) & 19,50 € · 100 % · 13.09.2026 · 07:45 Uhr · +49 521 000000"),
+    ("mix", "„Wirklich?“ – ‚Ja.‘ (Kein Witz.) & 19,50 € · 100 %"),
+    ("mix", "13.09.2026 · 07:45 Uhr · +49 521 000000 · [OK]"),
 ]
 
 KERNING = [
     "non ono nnn ooo HOH OHO HHH OOO",
     "ob oc oe og os bo do po qo nc ne no nu cn en on",
     "AV VA AW WA AY YA AT TA LT TL LV LY KO OK XO OX",
-    "Ta Te To Tu Ty Tr Ts Va Ve Vo Wa We Wo Ya Ye Yo Fa Fe Fo Pa Pe La Le Lo",
-    "ra re ro ru rn rt rv ry fa fe fo fu ft fl fi il li it ti lt tl ij ji ll ii",
-    "a, a. o, o. r, r. y, y. f, f. T, T. V, V. a; a: a! a? o) (o „a“ ‚a‘",
+    "Ta Te To Tu Ty Tr Ts Va Ve Vo Wa We",
+    "Wo Ya Ye Yo Fa Fe Fo Pa Pe La Le Lo",
+    "ra re ro ru rn rt rv ry fa fe fo fu ft",
+    "fl fi il li it ti lt tl ij ji ll ii",
+    "a, a. o, o. r, r. y, y. f, f. T, T. V, V. a; a: a! a?",
+    "o) (o „a“ ‚a‘ [a] {b} <c> a/b • Punkt · 2026",
     "ÄO ÖA ÜA ÅO äo öa üa åo år åt ån Åa Åo Ä. Ö, Ü!",
     "0123456789 11 17 71 74 47 10 01 44 77 00 19 91 1.234.567",
 ]

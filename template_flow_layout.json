@@ -199,7 +199,7 @@
    "ybase_pt": 357.1653543307088
   },
   {
-   "text": "The quick brown fox jumps over the lazy dog. Sphinx of black quartz, judge my vow!",
+   "text": "The quick brown fox jumps over the lazy dog.",
    "tag": "sentence_en",
    "kind": "sentence",
    "page": 3,
@@ -208,6 +208,17 @@
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
    "ybase_pt": 289.1338582677167
+  },
+  {
+   "text": "Sphinx of black quartz, judge my vow!",
+   "tag": "sentence_en",
+   "kind": "sentence",
+   "page": 3,
+   "x_pt": 34.01574803149607,
+   "y_pt": 198.42519685039383,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 221.10236220472456
   },
   {
    "text": "When the noise fades, you will hear your soul's real longings.",
@@ -215,10 +226,10 @@
    "kind": "sentence",
    "page": 3,
    "x_pt": 34.01574803149607,
-   "y_pt": 198.42519685039383,
+   "y_pt": 130.3937007874017,
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
-   "ybase_pt": 221.10236220472456
+   "ybase_pt": 153.07086614173244
   },
   {
    "text": "Falsches Üben von Xylophonmusik quält jeden größeren Zwerg.",
@@ -226,21 +237,21 @@
    "kind": "sentence",
    "page": 3,
    "x_pt": 34.01574803149607,
-   "y_pt": 130.3937007874017,
+   "y_pt": 62.36220472440958,
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
-   "ybase_pt": 153.07086614173244
+   "ybase_pt": 85.03937007874029
   },
   {
    "text": "Victor jagt zwölf Boxkämpfer quer über den großen Sylter Deich.",
    "tag": "sentence_de",
    "kind": "sentence",
-   "page": 3,
+   "page": 4,
    "x_pt": 34.01574803149607,
-   "y_pt": 62.36220472440958,
+   "y_pt": 470.5511811023623,
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
-   "ybase_pt": 85.03937007874029
+   "ybase_pt": 493.22834645669303
   },
   {
    "text": "Ja, ich fahre. Guten Morgen, Göteborg! Heute schon gejournaled?",
@@ -248,25 +259,14 @@
    "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
-   "y_pt": 470.5511811023623,
-   "w_pt": 773.8582677165356,
-   "h_pt": 68.03149606299213,
-   "ybase_pt": 493.22834645669303
-  },
-  {
-   "text": "Flygande bäckasiner söka hwila på mjuka tuvor. Så är det bara.",
-   "tag": "sentence_sv",
-   "kind": "sentence",
-   "page": 4,
-   "x_pt": 34.01574803149607,
    "y_pt": 402.5196850393702,
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
    "ybase_pt": 425.1968503937009
   },
   {
-   "text": "Voix ambiguë d'un cœur qui, au zéphyr, préfère les jattes de kiwis.",
-   "tag": "sentence_fr",
+   "text": "Flygande bäckasiner söka hwila på mjuka tuvor. Så är det bara.",
+   "tag": "sentence_sv",
    "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
@@ -276,8 +276,8 @@
    "ybase_pt": 357.1653543307088
   },
   {
-   "text": "El veloz murciélago hindú comía feliz cardillo y kiwi. ¿Qué? ¡Sí!",
-   "tag": "sentence_es",
+   "text": "Voix ambiguë d'un cœur qui, au zéphyr, préfère les jattes de kiwis.",
+   "tag": "sentence_fr",
    "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
@@ -287,8 +287,8 @@
    "ybase_pt": 289.1338582677167
   },
   {
-   "text": "„Wirklich?“ – ‚Ja.‘ (Kein Witz.) & 19,50 € · 100 % · 13.09.2026 · 07:45 Uhr · +49 521 000000",
-   "tag": "sentence_mix",
+   "text": "El veloz murciélago hindú comía feliz cardillo y kiwi. ¿Qué? ¡Sí!",
+   "tag": "sentence_es",
    "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
@@ -298,9 +298,9 @@
    "ybase_pt": 221.10236220472456
   },
   {
-   "text": "non ono nnn ooo HOH OHO HHH OOO",
-   "tag": "kerning_1",
-   "kind": "kerning",
+   "text": "„Wirklich?“ – ‚Ja.‘ (Kein Witz.) & 19,50 € · 100 %",
+   "tag": "sentence_mix",
+   "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
    "y_pt": 130.3937007874017,
@@ -309,9 +309,9 @@
    "ybase_pt": 153.07086614173244
   },
   {
-   "text": "ob oc oe og os bo do po qo nc ne no nu cn en on",
-   "tag": "kerning_2",
-   "kind": "kerning",
+   "text": "13.09.2026 · 07:45 Uhr · +49 521 000000 · [OK]",
+   "tag": "sentence_mix",
+   "kind": "sentence",
    "page": 4,
    "x_pt": 34.01574803149607,
    "y_pt": 62.36220472440958,
@@ -320,8 +320,8 @@
    "ybase_pt": 85.03937007874029
   },
   {
-   "text": "AV VA AW WA AY YA AT TA LT TL LV LY KO OK XO OX",
-   "tag": "kerning_3",
+   "text": "non ono nnn ooo HOH OHO HHH OOO",
+   "tag": "kerning_1",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -331,8 +331,8 @@
    "ybase_pt": 493.22834645669303
   },
   {
-   "text": "Ta Te To Tu Ty Tr Ts Va Ve Vo Wa We Wo Ya Ye Yo Fa Fe Fo Pa Pe La Le Lo",
-   "tag": "kerning_4",
+   "text": "ob oc oe og os bo do po qo nc ne no nu cn en on",
+   "tag": "kerning_2",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -342,8 +342,8 @@
    "ybase_pt": 425.1968503937009
   },
   {
-   "text": "ra re ro ru rn rt rv ry fa fe fo fu ft fl fi il li it ti lt tl ij ji ll ii",
-   "tag": "kerning_5",
+   "text": "AV VA AW WA AY YA AT TA LT TL LV LY KO OK XO OX",
+   "tag": "kerning_3",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -353,8 +353,8 @@
    "ybase_pt": 357.1653543307088
   },
   {
-   "text": "a, a. o, o. r, r. y, y. f, f. T, T. V, V. a; a: a! a? o) (o „a“ ‚a‘",
-   "tag": "kerning_6",
+   "text": "Ta Te To Tu Ty Tr Ts Va Ve Vo Wa We",
+   "tag": "kerning_4",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -364,8 +364,8 @@
    "ybase_pt": 289.1338582677167
   },
   {
-   "text": "ÄO ÖA ÜA ÅO äo öa üa åo år åt ån Åa Åo Ä. Ö, Ü!",
-   "tag": "kerning_7",
+   "text": "Wo Ya Ye Yo Fa Fe Fo Pa Pe La Le Lo",
+   "tag": "kerning_5",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -375,8 +375,8 @@
    "ybase_pt": 221.10236220472456
   },
   {
-   "text": "0123456789 11 17 71 74 47 10 01 44 77 00 19 91 1.234.567",
-   "tag": "kerning_8",
+   "text": "ra re ro ru rn rt rv ry fa fe fo fu ft",
+   "tag": "kerning_6",
    "kind": "kerning",
    "page": 5,
    "x_pt": 34.01574803149607,
@@ -384,6 +384,61 @@
    "w_pt": 773.8582677165356,
    "h_pt": 68.03149606299213,
    "ybase_pt": 153.07086614173244
+  },
+  {
+   "text": "fl fi il li it ti lt tl ij ji ll ii",
+   "tag": "kerning_7",
+   "kind": "kerning",
+   "page": 5,
+   "x_pt": 34.01574803149607,
+   "y_pt": 62.36220472440958,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 85.03937007874029
+  },
+  {
+   "text": "a, a. o, o. r, r. y, y. f, f. T, T. V, V. a; a: a! a?",
+   "tag": "kerning_8",
+   "kind": "kerning",
+   "page": 6,
+   "x_pt": 34.01574803149607,
+   "y_pt": 470.5511811023623,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 493.22834645669303
+  },
+  {
+   "text": "o) (o „a“ ‚a‘ [a] {b} <c> a/b • Punkt · 2026",
+   "tag": "kerning_9",
+   "kind": "kerning",
+   "page": 6,
+   "x_pt": 34.01574803149607,
+   "y_pt": 402.5196850393702,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 425.1968503937009
+  },
+  {
+   "text": "ÄO ÖA ÜA ÅO äo öa üa åo år åt ån Åa Åo Ä. Ö, Ü!",
+   "tag": "kerning_10",
+   "kind": "kerning",
+   "page": 6,
+   "x_pt": 34.01574803149607,
+   "y_pt": 334.48818897637807,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 357.1653543307088
+  },
+  {
+   "text": "0123456789 11 17 71 74 47 10 01 44 77 00 19 91 1.234.567",
+   "tag": "kerning_11",
+   "kind": "kerning",
+   "page": 6,
+   "x_pt": 34.01574803149607,
+   "y_pt": 266.45669291338595,
+   "w_pt": 773.8582677165356,
+   "h_pt": 68.03149606299213,
+   "ybase_pt": 289.1338582677167
   }
  ]
 }
