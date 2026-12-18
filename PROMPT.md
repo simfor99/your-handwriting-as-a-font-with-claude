@@ -1,81 +1,102 @@
-# The prompt / Der Prompt
+# The Prompt / Der Prompt
 
-Paste one of these into a new chat at [claude.ai](https://claude.ai), with your
-five scans attached. Replace `<FONT NAME>` / `<SCHRIFTNAME>`. Nothing else is
-needed — Claude fetches everything it requires from this repo.
+Paste one of these into **any AI coding agent** with a Python sandbox or local shell (Claude Code, OpenAI Codex, Gemini/Antigravity, ChatGPT, Claude.ai, etc.) together with your 6 scanned pages (`page-1.png` ... `page-6.png`). Replace `<FONT NAME>` / `<SCHRIFTNAME>`.
 
-Full instructions (print, write, scan): [README](README.md).
+Full instructions (print, write, scan, Word setup): [`README.md`](README.md).
+
+---
 
 ## English
 
 ```
-I'm turning my handwriting into a font. Attached are the 5 scans of a filled-out
-template from https://github.com/markusfreise/your-handwriting-as-a-font-with-claude
-(300 dpi, one image per page, in page order).
+I'm turning my handwriting into a font family. Attached (or in scans/) are the 6 scans
+of the filled-out flow template from:
+https://github.com/simfor99/your-handwriting-as-a-font-with-claude
+(300 dpi, greyscale, one image per page, in page order).
 
-Please do this, step by step, in your code sandbox:
+Please do this step by step in Python:
 
-1. Download these two files from the repo:
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/build_font.py
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
-   If you cannot fetch them, stop and tell me — I'll attach them. Don't rewrite
-   the script yourself.
-2. Install: numpy opencv-python-headless scipy scikit-image fonttools Pillow
-3. Run:
+1. Fetch these two files from the repo (if not already cloned locally):
+   https://raw.githubusercontent.com/simfor99/your-handwriting-as-a-font-with-claude/main/build_font.py
+   https://raw.githubusercontent.com/simfor99/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
+   (If I gave you 5 scans from the older v1 template instead, use
+   template_flow_layout_v1.json and add --synthesize-missing.)
+2. Install dependencies:
+   numpy opencv-python-headless scipy scikit-image fonttools Pillow
+3. Run a first check build:
    python3 build_font.py --scans <my scans in page order> \
-       --layout template_flow_layout.json --family "<FONT NAME>" --out out/
-4. Before anything else, show me out/glyphs-check.png and the specimen image
-   from out/, and tell me which lines aligned fewer characters than expected.
-5. If a glyph is misassigned, broken, or has a speck of dirt from the scan,
-   name it and ask me whether to drop that variant, copy another variant over
-   it, or have me rewrite the line — never substitute silently.
-6. Then give me the TTF and OTF from out/ to download.
+       --layout template_flow_layout.json \
+       --family "<FONT NAME> 1" \
+       --out out/
+4. Inspect out/glyphs-check.png and the specimen image visually, show them to me,
+   and report any line that aligned fewer characters than expected.
+5. If any glyph variant is broken, misassigned, or has scan dust, list it and ask me
+   which ones to exclude via --drop (e.g. --drop "Ê:2,ß:2") or reorder via --prefer
+   (e.g. --prefer "R:2,3,1") - never substitute silently.
+6. Once I approve the glyphs, build the final 6-style organic family (Light, Regular,
+   Bold + Italics, 7 prime-cycled variants per character, Windows/Word-compatible):
+   python3 build_font.py --scans <my scans in page order> \
+       --layout template_flow_layout.json \
+       --family "<FONT NAME>" \
+       --family-set --organic \
+       --out out-final/
+   (plus any approved --drop / --prefer flags).
+7. Give me the TTF and OTF folders plus a specimen preview, and remind me to enable
+   "Use Contextual Alternates" in Microsoft Word (Ctrl+D -> Advanced).
 
 Rules:
-- Font name: "<FONT NAME>". Number test builds ("<FONT NAME> 2", "<FONT NAME> 3");
-  Adobe Express and Canva refuse a second upload with the same font name. Use
-  the clean name only when I say it's final.
-- Adobe Express and Canva ignore kerning tables. Spacing fixes must go into the
-  sidebearings, not into kerning pairs.
-- If I ask for bolder or lighter, rebuild with --weight (1.1 = 10 % bolder).
-- Whenever you change a glyph, change it in BOTH the TTF and the OTF, and
-  check that both have identical metrics afterwards.
+- Never commit or upload my scans or generated font files to any git repository.
+- Number test builds ("<FONT NAME> 1", "<FONT NAME> 2"); use the clean name only
+  for the final build.
+- Keep TTF and OTF metrics identical.
 ```
+
+---
 
 ## Deutsch
 
 ```
-Ich mache aus meiner Handschrift eine Schrift. Angehängt sind die 5 Scans der
-ausgefüllten Vorlage aus https://github.com/markusfreise/your-handwriting-as-a-font-with-claude
-(300 dpi, ein Bild pro Seite, in Seitenreihenfolge).
+Ich mache aus meiner Handschrift eine komplette Schriftfamilie. Angehängt (oder im
+Ordner scans/) sind die 6 Scans der ausgefüllten Vorlage aus:
+https://github.com/simfor99/your-handwriting-as-a-font-with-claude
+(300 dpi, Graustufen, ein Bild pro Seite, in Seitenreihenfolge).
 
-Bitte mach das Schritt für Schritt in deiner Code-Sandbox:
+Bitte mach das Schritt für Schritt in Python:
 
-1. Lade diese zwei Dateien aus dem Repo:
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/build_font.py
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
-   Wenn das nicht geht: Stopp, sag Bescheid, ich hänge sie an. Schreib das
-   Skript nicht selbst neu.
-2. Installiere: numpy opencv-python-headless scipy scikit-image fonttools Pillow
-3. Führe aus:
+1. Lade diese zwei Dateien aus dem Repo (falls noch nicht lokal geklont):
+   https://raw.githubusercontent.com/simfor99/your-handwriting-as-a-font-with-claude/main/build_font.py
+   https://raw.githubusercontent.com/simfor99/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
+   (Falls ich 5 Scans der älteren v1-Vorlage geschickt habe, nutze stattdessen
+   template_flow_layout_v1.json zusammen mit --synthesize-missing.)
+2. Installiere:
+   numpy opencv-python-headless scipy scikit-image fonttools Pillow
+3. Starte einen ersten Prüf-Build:
    python3 build_font.py --scans <meine Scans in Seitenreihenfolge> \
-       --layout template_flow_layout.json --family "<SCHRIFTNAME>" --out out/
-4. Zeig mir zuallererst out/glyphs-check.png und das Schriftmuster aus out/
-   und sag mir, bei welchen Zeilen weniger Zeichen zugeordnet wurden als
-   erwartet.
-5. Wenn eine Glyphe falsch zugeordnet, kaputt oder mit einem Fussel vom Scan
-   verziert ist: benenne sie und frag, ob ich die Variante streichen, eine
-   andere Variante drüberkopieren oder die Zeile neu schreiben will — nie
-   stillschweigend ersetzen.
-6. Dann gib mir TTF und OTF aus out/ zum Download.
+       --layout template_flow_layout.json \
+       --family "<SCHRIFTNAME> 1" \
+       --out out/
+4. Schau dir out/glyphs-check.png und das Schriftmuster visuell an, zeig sie mir
+   und melde, falls eine Zeile weniger Zeichen zugeordnet hat als erwartet.
+5. Wenn eine Glyphen-Variante kaputt, falsch zugeordnet oder verschmutzt ist:
+   benenne sie und frag mich, welche wir per --drop (z. B. --drop "Ê:2,ß:2")
+   ausschließen oder per --prefer (z. B. --prefer "R:2,3,1") umsortieren sollen -
+   nie stillschweigend ersetzen.
+6. Sobald ich die Glyphen freigebe, baue die finale 6-Schnitt-Familie im Organic-Modus
+   (Light, Regular, Bold + Kursive, 7 Varianten pro Zeichen, Word-/Windows-kompatibel):
+   python3 build_font.py --scans <meine Scans in Seitenreihenfolge> \
+       --layout template_flow_layout.json \
+       --family "<SCHRIFTNAME>" \
+       --family-set --organic \
+       --out out-final/
+   (inkl. der abgestimmten --drop- / --prefer-Flags).
+7. Gib mir die TTF- und OTF-Ordner samt Vorschau und erinnere mich daran, in
+   Microsoft Word unter Strg+D -> Erweitert „Kontextbedingte Alternativen verwenden"
+   einzuschalten.
 
 Regeln:
-- Schriftname: „<SCHRIFTNAME>". Testbuilds nummerieren („<SCHRIFTNAME> 2",
-  „<SCHRIFTNAME> 3"); Adobe Express und Canva lehnen einen zweiten Upload mit
-  demselben Namen ab. Den sauberen Namen erst, wenn ich sage, dass es final ist.
-- Adobe Express und Canva ignorieren Kerning-Tabellen. Abstandskorrekturen
-  müssen in die Vorbreiten, nicht in Kerning-Paare.
-- Wenn ich fetter oder leichter will: mit --weight neu bauen (1,1 = 10 % fetter).
-- Wenn du eine Glyphe änderst, ändere sie in TTF UND OTF und prüfe danach, dass
-  beide identische Metriken haben.
+- Meine Scans und erzeugten Schriftdateien niemals in ein Git-Repository committen
+  oder hochladen.
+- Testbuilds nummerieren („<SCHRIFTNAME> 1", „<SCHRIFTNAME> 2"); den sauberen Namen
+  erst für den finalen Build nutzen.
+- TTF und OTF immer mit identischen Metriken ausliefern.
 ```

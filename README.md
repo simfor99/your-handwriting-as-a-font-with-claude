@@ -1,307 +1,176 @@
-# Your handwriting as a font — with Claude
+# Your Handwriting as a Font (Enhanced Edition)
 
-**[→ Anleitung in deutscher Sprache](#deine-handschrift-als-font--mit-claude)**
+**[-> Anleitung in deutscher Sprache](#deine-handschrift-als-font-erweiterte-edition)**
 
-Print a template. Write on it. Scan it. Give the scans and one prompt to Claude.
-Get back a font of your own handwriting (TTF/OTF) with 2–3 alternates per letter,
-spacing measured from the way you actually write. German, Swedish, French and
-Spanish characters included.
+Turn your real handwriting into a complete, installable OpenType font family (`TTF` + `OTF`) - working locally with Python or with **any AI coding agent** (Claude Code, OpenAI Codex, Gemini/Antigravity, ChatGPT, Claude.ai, etc.).
 
-You never touch any code. The only things you give Claude are your scans and the
-prompt. Everything else happens inside Claude. (There *is* a script in this repo —
-Claude fetches and runs it, so every font is built the same way. You don't need to
-look at it; see *For experts* at the bottom if you want to.)
+Print a 6-page template. Write naturally in one flow. Scan it at 300 dpi. Run `build_font.py` (yourself or via any AI agent). Get back a crisp, authentic font family of your own handwriting with **6 styles** (`Light`, `Regular`, `Bold` + real `Italic`s), up to **7 organically varied glyphs per character**, measured spacing from your real writing, full German/Swedish/French/Spanish support, and native **Microsoft Word / Windows** compatibility.
 
-> **Fork enhancements** (based on [markusfreise/your-handwriting-as-a-font-with-claude](https://github.com/markusfreise/your-handwriting-as-a-font-with-claude), MIT):
-> - **Microsoft Word & Windows fix:** Sets `OS/2 v4` `ulCodePageRange1` (Latin 1/2 + Mac), registers both `DFLT` and `latn` scripts in `GSUB`/`GPOS`, adds a `gasp` table and PANOSE handwriting hint so Word on Windows renders the font reliably and executes `calt` + `kern`. *(In Word: `Ctrl+D` → Advanced → enable **Use Contextual Alternates** / **Kontextbedingte Alternativen verwenden**.)*
-> - **Fine-pen & diacritic preservation:** Keeps small `i`/`j`/umlaut dots (`minarea=10`, dot-safe erosion), strips only full-width printed template lines instead of erasing thin horizontal pen strokes, preserves base-letter height separately from floating diacritics, and renders Unicode labels on `glyphs-check.png`.
-> - **Extended & relaxed 6-page template:** Adds `[ ] { } < > \ | _ ~ ^ ° § · •` to page 2 of `handwriting_template_flow.pdf` (`template_flow_layout.json`) and splits the previously crowded sentences and kerning lines across 6 comfortable A4 landscape pages (max ~68 chars per line), while keeping `template_flow_layout_v1.json` + `--synthesize-missing` for older 5-page scans.
-> - **6-style family (`--family-set`) & Organic 7-variant mode (`--organic`):** Builds RIBBI-linked `Light`, `Light Italic`, `Regular`, `Italic`, `Bold`, `Bold Italic` (`Ctrl+B` / `Ctrl+I` in Word) and optionally expands to 7 prime-cycled variants per character with line-start lookahead, cross-space carry-over, and double-letter protection.
-> - **Generic CLI controls:** `--drop "Ê:2,ß:2"` and `--prefer "R:2,3,1"` to drop scan outliers or reorder variants without editing code.
->
-> ```bash
-> # Full 6-style organic family from the extended 6-page template:
-> python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
->     --family "My Hand Organic" --family-set --organic --out out/
->
-> # Backwards-compatible build from scans of the original v1 template:
-> python3 build_font.py --scans scans/page-*.png --layout template_flow_layout_v1.json \
->     --family "My Hand Organic" --family-set --organic --synthesize-missing --out out/
-> ```
+> **Credit & Origin:** This repository is an enhanced fork of [markusfreise/your-handwriting-as-a-font-with-claude](https://github.com/markusfreise/your-handwriting-as-a-font-with-claude) by **Markus Freise** (MIT License). The core flow-template concept, perspective registration, dynamic-programming line alignment, and Bézier tracing foundation come from Markus's original work - see [`LICENSE`](LICENSE).
 
 ---
 
-## 1. Print
+## What's Improved Over the Original
 
-Download [`handwriting_template_flow.pdf`](handwriting_template_flow.pdf) and print
-it at **100 %** — no "fit to page", no scaling. Five pages, A4 landscape, on plain
-white paper (100–120 g is nicer than standard copy paper because the pen bleeds less).
-
-## 2. Write
-
-Use a **black fineliner, 0.7–1.0 mm**. Each line shows in grey what to write.
-Write it in one flow, the way you'd recite the alphabet — don't think about the
-letters one by one, that's exactly what makes fonts look stiff.
-
-- The thick line is the baseline. Lowercase up to the x-line, capitals and digits
-  up to the top line.
-- Don't connect letters.
-- The alphabet lines repeat three times. Write them a little differently each time,
-  naturally — those become the alternates.
-- Mistakes: strike through and carry on. Don't squeeze a correction in.
-- Pages 4–5 are sentences and letter pairs. Write them at your normal speed.
-
-## 3. Scan
-
-**300 dpi, greyscale, one file per page.** A flatbed scanner is ideal. A scanning
-app such as Genius Scan or Adobe Scan works just as well — what matters is that the
-result has strong contrast: black ink, white paper, no grey shadows. If in doubt,
-take the phone outside to photograph; daylight is always good light. During the
-day, obviously. 😉 A plain photo without a scanning app is not enough.
-
-The **four black squares in the corners** must be in the scan — they are used to
-align the page. Name the files so they sort in page order (`page-1.png` …).
-
-## 4. Hand it to Claude
-
-Open a new chat at [claude.ai](https://claude.ai), attach your five scans, and
-paste this (also in [`PROMPT.md`](PROMPT.md), with a German version):
-
-```
-I'm turning my handwriting into a font. Attached are the 5 scans of a filled-out
-template from https://github.com/markusfreise/your-handwriting-as-a-font-with-claude
-(300 dpi, one image per page, in page order).
-
-Please do this, step by step, in your code sandbox:
-
-1. Download these two files from the repo:
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/build_font.py
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
-   If you cannot fetch them, stop and tell me — I'll attach them. Don't rewrite
-   the script yourself.
-2. Install: numpy opencv-python-headless scipy scikit-image fonttools Pillow
-3. Run:
-   python3 build_font.py --scans <my scans in page order> \
-       --layout template_flow_layout.json --family "<FONT NAME>" --out out/
-4. Before anything else, show me out/glyphs-check.png and the specimen image
-   from out/, and tell me which lines aligned fewer characters than expected.
-5. If a glyph is misassigned, broken, or has a speck of dirt from the scan,
-   name it and ask me whether to drop that variant, copy another variant over
-   it, or have me rewrite the line — never substitute silently.
-6. Then give me the TTF and OTF from out/ to download.
-
-Rules:
-- Font name: "<FONT NAME>". Number test builds ("<FONT NAME> 2", "<FONT NAME> 3");
-  Adobe Express and Canva refuse a second upload with the same font name. Use
-  the clean name only when I say it's final.
-- Adobe Express and Canva ignore kerning tables. Spacing fixes must go into the
-  sidebearings, not into kerning pairs.
-- If I ask for bolder or lighter, rebuild with --weight (1.1 = 10 % bolder).
-- Whenever you change a glyph, change it in BOTH the TTF and the OTF, and
-  check that both have identical metrics afterwards.
-```
-
-Replace `<FONT NAME>` with what you want the font to be called. Claude shows you a
-check sheet with every extracted letter and a specimen, you tell it what to fix,
-and it gives you the files. Install the TTF on your computer, or upload it to
-Adobe Express, Canva, CapCut and the like.
-
-If the chat can't run code: code execution needs to be switched on in Claude's
-settings (it is by default on paid plans).
-
-## 5. If something is off
-
-The check sheet (`glyphs-check.png`) shows every glyph with the character Claude
-assigned to it. Flow writing means the script has to work out which strokes belong
-to which letter — multi-stroke capitals (H, K, T, F) are the usual suspects, and
-specks of dirt from the scan sometimes get glued to a letter. Tell Claude what's
-wrong; typical fixes are dropping a bad variant, copying a good one over it, or
-rewriting one line and re-scanning that page. If a letter refuses to come out
-right, write it on [`handwriting_template_cells.pdf`](handwriting_template_cells.pdf)
-(one character per cell — unambiguous, but you'll write a bit differently) and
-attach that page too.
+| Area | Original Repo | This Enhanced Fork |
+| :--- | :--- | :--- |
+| **Microsoft Word & Windows** | `OS/2.ulCodePageRange1 = 0x0` and `DFLT`-only `GSUB`/`GPOS` caused Word on Windows to reject generated fonts for Latin text (falling back to Arial/Aptos) and skip `calt`/`kern`. | Sets `OS/2 v4` with `ulCodePageRange1 = 0x20000003` (Latin 1/2 + Mac), registers both `DFLT` and `latn` scripts in `GSUB`/`GPOS`, adds TrueType `gasp` smoothing and `PANOSE` handwriting metadata. |
+| **Fine Pens & Diacritics** | `minarea = 40` and `contourArea < 30` dropped fine `i`/`j`/umlaut dots; `MORPH_OPEN(15, 1)` erased thin horizontal strokes (`0`, `O`, `D`, `E`, `F`, `T`); `body_top` shrank accented letters; OpenCV contact sheet showed `?` for Unicode labels. | Keeps small dots (`minarea = 10`, dot-safe erosion), strips only full-width printed guide lines, preserves base-letter height separately from floating diacritics, guards punctuation kerning, and renders full Unicode labels in `glyphs-check.png`. |
+| **Printable Template** | 5 pages; missing brackets/symbols (`[ ] { } < > \ | _ ~ ^ ° § · •`); 4 long sentence & kerning lines cramped at the right margin (up to 89 chars/line). | **Relaxed 6-page template** (`handwriting_template_flow.pdf`, 39 lines, max ~68 chars/line) including `[ ] { } < > \ | _ ~ ^ ° § · •` plus bracket/bullet kerning. Keeps `template_flow_layout_v1.json` + `--synthesize-missing` for older 5-page scans. |
+| **Font Family & Styles** | Single `Regular` style per run. | `--family-set` compiles a full RIBBI-linked **6-style family** (`Light`, `Light Italic`, `Regular`, `Italic`, `Bold`, `Bold Italic`) so `Ctrl+B` and `Ctrl+I` work natively in Word. |
+| **Natural Variation (`calt`)** | Rigid 3-glyph `1-2-3-1-2-3` cycle per word on a flat baseline. | `--organic` expands every character to **7 prime-cycled variants** (3 authentic + 4 subtle organic siblings with micro-tilt, width/height & baseline breathing, smooth curve variation), adds **line-start lookahead** (varies column-0 word starts by the 2nd letter), **cross-space state carry-over**, and **double-letter protection** (`ee`, `ll`, `ss`, `tt`, `nn`, `mm`). |
+| **Agent & CLI Flexibility** | Tailored to `claude.ai` with manual code edits for glyph fixes. | Works with **any AI agent** or standalone local Python; adds generic `--drop "Ê:2,ß:2"` and `--prefer "R:2,3,1"` CLI flags; hardens `.gitignore` so personal scans and fonts never leak into git. |
 
 ---
 
-## For experts: run it yourself
+## Quick Start
 
-Everything Claude does is in [`build_font.py`](build_font.py), standalone, no API
-key needed.
+### 1. Print (6 Pages, A4 Landscape)
+
+Download [`handwriting_template_flow.pdf`](handwriting_template_flow.pdf) and print it at **100 %** (no "fit to page", no scaling) on plain white paper (100-120 g works best).
+
+### 2. Write
+
+Use a **black fineliner (0.5-1.0 mm)**. Each line shows in grey what to write. Write smoothly in one flow rather than stiffly letter by letter:
+
+- Thick line = baseline; lowercase up to the x-line; capitals and digits up to the top line.
+- Do not connect letters.
+- Alphabet lines repeat three times - write them slightly differently each time for authentic alternates.
+- Mistakes: strike through and carry on. Do not squeeze corrections in.
+- Pages 3-6 are sentences and kerning pairs - write at your normal speed.
+
+### 3. Scan
+
+**300 dpi, greyscale, one file per page** (`page-1.png` ... `page-6.png`). A flatbed scanner or high-contrast scan app (Genius Scan, Adobe Scan) works great. All **four black corner squares** must be visible in every scan.
+
+### 4. Build (Local Python or Any AI Agent)
+
+**Option A - Run locally (no API key required):**
 
 ```bash
 pip install -r requirements.txt
-python3 build_font.py --scans scans/*.png --layout template_flow_layout.json --family "My Hand" --out out/
+
+# 1) Standard single-style font (3 authentic variants per letter):
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
+    --family "My Hand" --out out/
+
+# 2) Full 6-style organic family (Light/Regular/Bold + Italics, 7 variants/char):
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
+    --family "My Hand Organic" --family-set --organic --out out/
+
+# 3) Backwards-compatible build from scans of the original 5-page v1 template:
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout_v1.json \
+    --family "My Hand Organic" --family-set --organic --synthesize-missing --out out/
 ```
 
-Output: `MyHand-Regular.ttf`, `.otf`, `MyHand-Regular-specimen.png`, `glyphs-check.png`.
-Options: `--style`, `--weight 1.1` (stroke multiplier), `--version`.
+**Useful tuning flags (no code edits needed):**
+- `--weight 1.15` - adjust stroke thickness (`1.15` = 15 % bolder)
+- `--drop "Ê:2,ß:2"` - drop damaged or awkward scan variants after inspecting `out/glyphs-check.png`
+- `--prefer "R:2,3,1"` - choose which authentic variant becomes the default Slot 0
 
-What the script does, in order: register each page on the corner fiducials
-(perspective transform) · remove the printed guide lines by stroke thickness ·
-attach dots, umlauts, accents, cedillas to their base letter · align strokes to the
-expected text of each line by dynamic programming with width/height/descender
-priors · normalise heights per class (x-height, ascender, capital, digit) and
-equalise stroke width afterwards · trace smoothed cubic Béziers (quadratic in the
-TTF) · optical sidebearings from ink profiles · class kerning from profiles,
-overridden by the gaps measured in the sentence and pair lines · `calt` cycling
-through the alternates · complete `name` table and `fsType 0` so uploaders accept
-the file.
+**Option B - Hand it to any AI agent (Claude Code, Codex, Gemini/Antigravity, ChatGPT, Claude.ai):**
+Attach your 6 scans and paste the ready-made prompt from [`PROMPT.md`](PROMPT.md).
 
-`make_template.py` and `make_template_cells.py` regenerate the templates.
+### 5. Install & Enable Natural Variation in Microsoft Word
 
-### Lessons learned along the way
+- **TTF vs. OTF:** On Windows and in Microsoft Word, install **only the `.ttf` files** (never `.ttf` and `.otf` of the same family simultaneously). Keep `.otf` for Adobe/DTP apps.
+- **Turn on `calt` in Word (off by default!):**
+  1. Select your text (`Ctrl+A`) and pick your font.
+  2. Press **`Ctrl+D`** (Font dialog) -> switch to the **Advanced** tab.
+  3. Under **OpenType Features**, check **Use Contextual Alternates** (and enable **Kerning for fonts** from `8 pt` up).
+  4. Click **OK** - repeated letters and word starts immediately switch across all 7 variants.
 
-- **Resolution matters.** A phone photo at ~150 dpi gives 40-pixel letters and
-  visible stair-steps. 300 dpi is the minimum.
-- **Don't write letters in isolation.** Cells give clean data but people write
-  differently letter by letter than in flow — and letters written too wide get
-  clipped at the cell border.
-- **Never let a glyph poke past its own advance width.** One −155 sidebearing on
-  the `e` made everything collide.
-- **Per-glyph scaling changes stroke weight.** Scale a small `a` up by 33 % and its
-  stroke gets 33 % thicker. Measure stroke width on the skeleton and correct it.
-- **Handwritten capitals are often barely taller than the x-height.** Lift them, or
-  an `H` in running text reads as lowercase.
-- **Adobe Express and Canva ignore kerning.** Everything that has to look right
-  there must be right in the sidebearings. Kerning is a bonus for apps that use it.
-- **Keep TTF and OTF metric-identical.** We once lost every left sidebearing in the
-  TTF while the OTF was fine; the symptom was "ui too tight, ju too wide".
-- **Uploaders reject fonts with an incomplete `name` table** (IDs 3, 4, 16, 17) or
-  `fsType ≠ 0`, and they identify fonts by PostScript name, not file name.
+*(Note: Pure Python PDF libraries like ReportLab/WinAnsi ignore OpenType `calt`. To preserve `calt` in PDFs, export from Word, LibreOffice, or render via HTML/CSS with `font-feature-settings: "calt" 1` in Chromium/WeasyPrint.)*
 
-Made by Markus Freise with Claude (Anthropic). MIT licence.
+### Regenerating Templates
+
+`make_template.py` regenerates `handwriting_template_flow.pdf` and `template_flow_layout.json` (requires `reportlab` and DejaVu Sans). `make_template_cells.py` regenerates the optional single-cell fallback sheet.
 
 ---
 ---
 
-# Deine Handschrift als Font — mit Claude
+# Deine Handschrift als Font (Erweiterte Edition)
 
-Vorlage drucken. Beschreiben. Scannen. Scans und einen Prompt an Claude geben.
-Zurück kommt eine Schrift aus deiner Handschrift (TTF/OTF) mit 2–3 Varianten pro
-Buchstabe und Abständen so, wie du tatsächlich schreibst. Deutsche, schwedische,
-französische und spanische Sonderzeichen sind dabei.
+Verwandle deine echte Handschrift in eine vollständige, installierbare OpenType-Schriftfamilie (`TTF` + `OTF`) - direkt lokal mit Python oder mit **jedem beliebigen KI-Coding-Agenten** (Claude Code, OpenAI Codex, Gemini/Antigravity, ChatGPT, Claude.ai usw.).
 
-Du fasst keinen Code an. Du gibst Claude nur deine Scans und den Prompt, alles
-andere passiert in Claude. (Es gibt ein Skript in diesem Repo — Claude holt und
-startet es selbst, damit jede Schrift auf dieselbe Weise entsteht. Du musst es
-nicht ansehen; wer will, findet es ganz unten unter *Für Experten*.)
+6-Seiten-Vorlage drucken. Flüssig vollschreiben. Mit 300 dpi scannen. `build_font.py` ausführen (selbst oder durch einen Agenten). Zurück kommt deine persönliche Handschrift als **6-Schnitt-Familie** (`Light`, `Regular`, `Bold` + echte Kursive) mit bis zu **7 organischen Varianten pro Zeichen**, gemessenen Abständen aus deinem echten Schriftbild, deutschen/schwedischen/französischen/spanischen Sonderzeichen und sauberer **Microsoft-Word- / Windows-Kompatibilität**.
 
-## 1. Drucken
+> **Ursprung & Credit:** Dieses Repository ist ein erweiterter Fork von [markusfreise/your-handwriting-as-a-font-with-claude](https://github.com/markusfreise/your-handwriting-as-a-font-with-claude) von **Markus Freise** (MIT-Lizenz). Das Grundkonzept der Fließtext-Vorlage, die Passmarken-Entzerrung, die dynamische Zeilen-Zuordnung und das Bézier-Tracing stammen aus Markus' Originalprojekt - siehe [`LICENSE`](LICENSE).
 
-[`handwriting_template_flow.pdf`](handwriting_template_flow.pdf) herunterladen und
-bei **100 %** drucken — kein „An Seite anpassen". Fünf Seiten A4 quer, weißes
-Papier (100–120 g ist angenehmer als Kopierpapier, der Stift schlägt weniger durch).
+---
 
-## 2. Schreiben
+## Was wir gegenüber dem Original verbessert haben
 
-**Schwarzer Fineliner, 0,7–1,0 mm.** Über jeder Zeile steht in Grau, was
-hineingehört. In einem Zug schreiben, wie beim Alphabet aufsagen — nicht Buchstabe
-für Buchstabe nachdenken, genau das macht Schriften steif.
+| Bereich | Original-Repo | Dieser erweiterte Fork |
+| :--- | :--- | :--- |
+| **Microsoft Word & Windows** | `OS/2.ulCodePageRange1 = 0x0` und `GSUB`/`GPOS` nur für `DFLT` führten dazu, dass Word unter Windows die Schrift für lateinischen Text ablehnte (Rückfall auf Arial/Aptos, leeres Schriftfeld) und `calt`/`kern` übersprang. | Setzt `OS/2 v4` mit `ulCodePageRange1 = 0x20000003` (Latin 1/2 + Mac), registriert `DFLT` und `latn` in `GSUB`/`GPOS`, ergänzt TrueType-`gasp`-Glättung und `PANOSE`-Handschrift-Kennung. |
+| **Feine Stifte & Diakritika** | `minarea = 40` und `contourArea < 30` löschten feine `i`-/`j`-/Umlaut-Punkte; `MORPH_OPEN(15, 1)` radierte dünne waagerechte Striche (`0`, `O`, `D`, `E`, `F`, `T`) weg; `body_top` schrumpfte Umlaute; der Kontrollbogen zeigte `?` statt Umlauten. | Erhält feine Punkte (`minarea = 10`, punktsichere Erosion), entfernt nur volle gedruckte Grundlinien, trennt Grundkörper-Höhe sauber von schwebenden Punkten, schützt Satzzeichen-Kerning und zeigt echte Unicode-Labels in `glyphs-check.png`. |
+| **Druckvorlage** | 5 Seiten; fehlende Klammern/Zeichen (`[ ] { } < > \ | _ ~ ^ ° § · •`); 4 lange Satz- und Kerning-Zeilen wurden am rechten Rand eng (bis 89 Zeichen/Zeile). | **Entspannte 6-Seiten-Vorlage** (`handwriting_template_flow.pdf`, 39 Zeilen, max. ~68 Zeichen/Zeile) inkl. `[ ] { } < > \ | _ ~ ^ ° § · •` und Klammer-/Bullet-Kerning. Behält `template_flow_layout_v1.json` + `--synthesize-missing` für ältere 5-Seiten-Scans. |
+| **Schriftfamilie & Schnitte** | Nur ein einzelner `Regular`-Schnitt pro Lauf. | `--family-set` erzeugt eine voll RIBBI-verknüpfte **6-Schnitt-Familie** (`Light`, `Light Italic`, `Regular`, `Italic`, `Bold`, `Bold Italic`) - `Strg+B` und `Strg+I` funktionieren nativ in Word. |
+| **Natürliche Varianz (`calt`)** | Starrer 3er-Takt (`1-2-3-1-2-3`) je Wort auf gerader Grundlinie. | `--organic` erweitert jedes Zeichen auf **7 primzahl-rotierte Varianten** (3 echte + 4 sanft variierte Geschwister mit Mikro-Neigung, Breite/Höhe, Grundlinien-Atmung und weicher Kurven-Variation), ergänzt **Zeilenanfangs-Lookahead** (Spalte 0 variiert nach dem 2. Buchstaben), **Zustands-Mitnahme über Leerzeichen** und **Doppelbuchstaben-Schutz** (`ee`, `ll`, `ss`, `tt`, `nn`, `mm`). |
+| **Agenten- & CLI-Freiheit** | Auf `claude.ai` zugeschnitten; Ausreißer erforderten Code-Eingriffe. | Läuft mit **jedem KI-Agenten** oder direkt lokal per Python; ergänzt generische CLI-Flags `--drop "Ê:2,ß:2"` und `--prefer "R:2,3,1"`; härtet `.gitignore`, damit persönliche Scans und Schriften niemals im Git landen. |
 
-- Die dicke Linie ist die Grundlinie. Kleinbuchstaben bis zur x-Linie, Große und
-  Ziffern bis zur oberen Linie.
+---
+
+## Kurzanleitung
+
+### 1. Drucken (6 Seiten, A4 quer)
+
+[`handwriting_template_flow.pdf`](handwriting_template_flow.pdf) herunterladen und bei **100 %** drucken (kein „An Seite anpassen") auf weißes Papier (100-120 g schlägt weniger durch).
+
+### 2. Schreiben
+
+**Schwarzer Fineliner (0,5-1,0 mm).** Über jeder Zeile steht in Grau, was hineingehört. Flüssig in einem Zug schreiben statt Buchstabe für Buchstabe:
+
+- Dicke Linie = Grundlinie; Kleinbuchstaben bis zur x-Linie; Großbuchstaben und Ziffern bis zur oberen Linie.
 - Buchstaben nicht verbinden.
-- Die Alphabetzeilen kommen dreimal. Jedes Mal ein bisschen anders schreiben, ganz
-  natürlich — daraus werden die Varianten.
-- Fehler: durchstreichen und weiter. Keine Korrektur dazwischenquetschen.
-- Seiten 4–5 sind Sätze und Buchstabenpaare. In normalem Tempo schreiben.
+- Alphabetzeilen kommen dreimal vor - jedes Mal ganz natürlich leicht anders schreiben.
+- Fehler einfach durchstreichen und weiterschreiben.
+- Seiten 3-6 enthalten Sätze und Buchstabenpaare - im normalen Tempo schreiben.
 
-## 3. Scannen
+### 3. Scannen
 
-**300 dpi, Graustufen, eine Datei pro Seite.** Ein Flachbettscanner ist ideal.
-Du kannst auch eine Scan-App wie z. B. Genius Scan nutzen. Wichtig ist, dass das
-Ergebnis kontraststark ist: schwarze Tinte, weißes Papier, keine grauen Schatten.
-Im Zweifel beim Fotografieren nach draußen gehen. Dann ist das Licht in jedem Fall
-gut. Natürlich tagsüber. 😉 Ein einfaches Foto ohne Scan-App reicht nicht.
+**300 dpi, Graustufen, eine Datei pro Seite** (`page-1.png` ... `page-6.png`). Flachbettscanner oder kontraststarke Scan-App (Genius Scan, Adobe Scan). Alle **vier schwarzen Eckquadrate** müssen vollständig im Bild sein.
 
-Die **vier schwarzen Quadrate in den Ecken** müssen mit im Bild sein, daran wird
-die Seite ausgerichtet. Dateien so benennen, dass sie in Seitenreihenfolge
-sortieren (`seite-1.png` …).
+### 4. Bauen (lokal mit Python oder per KI-Agent)
 
-## 4. An Claude geben
-
-Neuen Chat auf [claude.ai](https://claude.ai) öffnen, die fünf Scans anhängen,
-das hier einfügen (steht auch in [`PROMPT.md`](PROMPT.md)):
-
-```
-Ich mache aus meiner Handschrift eine Schrift. Angehängt sind die 5 Scans der
-ausgefüllten Vorlage aus https://github.com/markusfreise/your-handwriting-as-a-font-with-claude
-(300 dpi, ein Bild pro Seite, in Seitenreihenfolge).
-
-Bitte mach das Schritt für Schritt in deiner Code-Sandbox:
-
-1. Lade diese zwei Dateien aus dem Repo:
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/build_font.py
-   https://raw.githubusercontent.com/markusfreise/your-handwriting-as-a-font-with-claude/main/template_flow_layout.json
-   Wenn das nicht geht: Stopp, sag Bescheid, ich hänge sie an. Schreib das
-   Skript nicht selbst neu.
-2. Installiere: numpy opencv-python-headless scipy scikit-image fonttools Pillow
-3. Führe aus:
-   python3 build_font.py --scans <meine Scans in Seitenreihenfolge> \
-       --layout template_flow_layout.json --family "<SCHRIFTNAME>" --out out/
-4. Zeig mir zuallererst out/glyphs-check.png und das Schriftmuster aus out/
-   und sag mir, bei welchen Zeilen weniger Zeichen zugeordnet wurden als
-   erwartet.
-5. Wenn eine Glyphe falsch zugeordnet, kaputt oder mit einem Fussel vom Scan
-   verziert ist: benenne sie und frag, ob ich die Variante streichen, eine
-   andere Variante drüberkopieren oder die Zeile neu schreiben will — nie
-   stillschweigend ersetzen.
-6. Dann gib mir TTF und OTF aus out/ zum Download.
-
-Regeln:
-- Schriftname: „<SCHRIFTNAME>". Testbuilds nummerieren („<SCHRIFTNAME> 2",
-  „<SCHRIFTNAME> 3"); Adobe Express und Canva lehnen einen zweiten Upload mit
-  demselben Namen ab. Den sauberen Namen erst, wenn ich sage, dass es final ist.
-- Adobe Express und Canva ignorieren Kerning-Tabellen. Abstandskorrekturen
-  müssen in die Vorbreiten, nicht in Kerning-Paare.
-- Wenn ich fetter oder leichter will: mit --weight neu bauen (1,1 = 10 % fetter).
-- Wenn du eine Glyphe änderst, ändere sie in TTF UND OTF und prüfe danach, dass
-  beide identische Metriken haben.
-```
-
-`<SCHRIFTNAME>` durch den gewünschten Namen ersetzen. Claude zeigt dir ein
-Kontrollblatt mit jedem ausgelesenen Buchstaben und ein Schriftmuster, du sagst,
-was zu korrigieren ist, und bekommst die Dateien. TTF auf dem Rechner installieren
-oder bei Adobe Express, Canva, CapCut und Co. hochladen.
-
-Falls der Chat keinen Code ausführen kann: Die Code-Ausführung muss in Claudes
-Einstellungen eingeschaltet sein (in den bezahlten Plänen ist sie das von Haus aus).
-
-## 5. Wenn etwas nicht stimmt
-
-Das Kontrollblatt (`glyphs-check.png`) zeigt jede Glyphe mit dem Zeichen, das
-Claude ihr zugeordnet hat. Beim Fließtext muss das Skript raten, welche Striche
-zu welchem Buchstaben gehören — mehrteilige Versalien (H, K, T, F) sind die
-üblichen Kandidaten, und manchmal klebt ein Fussel vom Scan an einem Buchstaben.
-Sag Claude, was falsch ist; meist reicht es, eine Variante zu streichen, eine gute
-drüberzukopieren oder eine Zeile neu zu schreiben und die Seite neu zu scannen.
-Wenn ein Buchstabe partout nicht will, schreib ihn auf
-[`handwriting_template_cells.pdf`](handwriting_template_cells.pdf) (ein Zeichen pro
-Zelle — eindeutig, aber man schreibt etwas anders) und häng die Seite mit an.
-
----
-
-## Für Experten: selbst ausführen
-
-Alles, was Claude macht, steckt in [`build_font.py`](build_font.py), eigenständig,
-ohne API-Key.
+**Weg A - Lokal ausführen (kein API-Key nötig):**
 
 ```bash
 pip install -r requirements.txt
-python3 build_font.py --scans scans/*.png --layout template_flow_layout.json --family "Meine Hand" --out out/
+
+# 1) Klassische Schrift (3 echte Varianten pro Buchstabe):
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
+    --family "Meine Hand" --out out/
+
+# 2) Komplette 6-Schnitt-Familie im 7-Varianten-Organic-Modus:
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout.json \
+    --family "Meine Hand Organic" --family-set --organic --out out/
+
+# 3) Rückwärtskompatibel für Scans der alten 5-Seiten-Vorlage:
+python3 build_font.py --scans scans/page-*.png --layout template_flow_layout_v1.json \
+    --family "Meine Hand Organic" --family-set --organic --synthesize-missing --out out/
 ```
 
-Optionen: `--style`, `--weight 1.1` (Strichfaktor), `--version`.
+**Praktische CLI-Optionen (ohne Code anzufassen):**
+- `--weight 1.15` - Strichstärke anpassen (`1.15` = 15 % kräftiger)
+- `--drop "Ê:2,ß:2"` - einzelne Ausreißer-Varianten nach Blick auf `out/glyphs-check.png` entfernen
+- `--prefer "R:2,3,1"` - bevorzugte Variante nach vorn auf Standard-Slot 0 legen
 
-Ablauf: Seiten an den Passmarken entzerren · gedruckte Hilfslinien über die
-Strichstärke entfernen · Punkte, Umlaute, Akzente, Cedillen an ihre Grundbuchstaben
-hängen · Striche per dynamischer Programmierung dem Solltext der Zeile zuordnen ·
-Höhen je Klasse normieren und danach die Strichstärke angleichen · geglättete
-kubische Béziers · optische Vorbreiten aus Tintenprofilen · Klassen-Kerning,
-überschrieben durch die in Satz- und Paarzeilen gemessenen Abstände ·
-`calt`-Wechsel der Varianten · vollständige `name`-Tabelle und `fsType 0`.
+**Weg B - Mit jedem KI-Agenten (Claude Code, Codex, Gemini/Antigravity, ChatGPT, Claude.ai):**
+Die 6 Scans bereitstellen und den fertigen Prompt aus [`PROMPT.md`](PROMPT.md) einfügen.
 
-`make_template.py` und `make_template_cells.py` erzeugen die Vorlagen neu.
-Die Lektionen aus der Entwicklung stehen oben im englischen Teil.
+### 5. Installieren & in Microsoft Word aktivieren
 
-Von Markus Freise mit Claude (Anthropic). MIT-Lizenz.
+- **TTF statt OTF unter Windows:** Installiere unter Windows und für Word **nur die `.ttf`-Dateien** (nie TTF und OTF derselben Schrift gleichzeitig). Den `OTF`-Ordner hebst du für Layout-/Adobe-Programme auf.
+- **`calt` in Word einschalten (per Standard aus!):**
+  1. Text markieren (`Strg+A`) und deine Schriftart wählen.
+  2. **`Strg+D`** drücken -> Reiter **Erweitert** öffnen.
+  3. Unter **OpenType-Features** den Haken bei **Kontextbedingte Alternativen verwenden** setzen (und darüber **Kerning für Schriftarten** ab `8 Pt.` aktivieren).
+  4. **OK** - sofort wechseln alle 7 Varianten und Wortanfänge sichtbar durch.
+
+*(Hinweis für PDFs: Einfache Python-PDF-Bibliotheken wie ReportLab mit WinAnsi ignorieren OpenType `calt`. Für echte Varianten im PDF einfach aus Word/LibreOffice exportieren oder per HTML/CSS mit `font-feature-settings: "calt" 1` über Chromium/WeasyPrint drucken.)*
+
+---
+
+Original concept by **Markus Freise** ([markusfreise/your-handwriting-as-a-font-with-claude](https://github.com/markusfreise/your-handwriting-as-a-font-with-claude)). Enhanced fork maintained under the MIT License (`LICENSE`).
