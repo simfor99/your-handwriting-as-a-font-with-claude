@@ -29,8 +29,8 @@ DESC, XH, CAP = -6 * mm, 6.5 * mm, 9.5 * mm
 UPPER = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 LOWER = "abcdefghijklmnopqrstuvwxyz"
 DIGITS = "0123456789"
-PUNCT1 = ". , ; : ! ? - – ' \" ( ) / & @"
-PUNCT2 = "€ $ £ % * + = # „ “ ‚ ‘ « » ¿ ¡"
+PUNCT1 = ". , ; : ! ? - – ' \" ( ) [ ] { } < > / \\ | _ & @"
+PUNCT2 = "€ $ £ % * + = # ~ ^ ° § „ “ ‚ ‘ « » ¿ ¡"
 # German + Swedish + French + Spanish
 SPECIAL_UP = "Ä Ö Ü Å Æ Ø  À Â Ç É È Ê Ë Î Ï Ô Œ Ù Û Ÿ  Á Í Ó Ú Ñ"
 SPECIAL_LO = "ä ö ü ß å æ ø  à â ç é è ê ë î ï ô œ ù û ÿ  á í ó ú ñ"
